@@ -32,6 +32,8 @@ Basalt Desktop 是一个 Windows 桌面启动器，用于启动和管理本地 B
 
 ## 快速开始
 
+不想自行编译的话，可以从 [Releases](https://github.com/ST0new/basalt-desktop/releases/latest) 下载 `BasaltSimpleLauncher.exe`。
+
 ### 获取源码
 
 ```powershell
