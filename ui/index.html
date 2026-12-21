@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Basalt 桌面启动器</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand" aria-label="Basalt Desktop">
+        <div class="brand-mark" aria-hidden="true">
+          <span class="brand-core"></span>
+        </div>
+        <div class="brand-copy">
+          <span class="brand-name">Basalt</span>
+          <span class="brand-sub">DESKTOP</span>
+        </div>
+      </div>
+
+      <nav class="tabs" role="tablist" aria-label="主导航">
+        <button class="tab is-active" type="button" role="tab" aria-selected="true"
+                data-tab="console" id="tab-console">控制台</button>
+        <button class="tab" type="button" role="tab" aria-selected="false"
+                data-tab="launcher" id="tab-launcher">启动器</button>
+        <button class="tab" type="button" role="tab" aria-selected="false"
+                data-tab="logs" id="tab-logs">日志</button>
+      </nav>
+
+      <div class="top-actions">
+        <div class="status-pill" id="statusPill" data-tone="idle" role="status" aria-live="polite">
+          <span class="status-dot"></span>
+          <span id="statusText">正在检测…</span>
+        </div>
+        <button class="btn btn-secondary compact" id="topStop" type="button" hidden>停止服务</button>
+        <button class="btn btn-primary compact" id="topStart" type="button" hidden>启动服务</button>
+      </div>
+    </header>
+
+    <main class="main">
+      <section class="view view-console is-active" id="view-console" data-view="console"
+               role="tabpanel" aria-labelledby="tab-console">
+        <div class="console-shell" id="consoleShell">
+          <iframe class="console-frame" id="consoleFrame" title="Basalt 控制台"
+                  src="about:blank" referrerpolicy="no-referrer" allow="clipboard-write"></iframe>
+
+          <div class="console-overlay" id="consoleOverlay">
+            <div class="console-glyph" id="consoleGlyph" data-state="loading" aria-hidden="true">
+              <span class="glyph-ring"></span>
+              <span class="glyph-ring glyph-ring-outer"></span>
+              <span class="glyph-core"></span>
+            </div>
+            <div class="eyebrow console-eyebrow">
+              LOCAL CONSOLE <span class="dot-sep">·</span> <span id="consoleEndpoint">127.0.0.1:8080</span>
+            </div>
+            <h1 id="consoleTitle">正在连接启动器内核…</h1>
+            <p class="console-desc" id="consoleDesc">正在读取配置并检查本地 Basalt 服务。</p>
+            <div class="progress-wrap" id="consoleProgress" hidden>
+              <progress id="consoleProgressBar" max="100"></progress>
+              <span class="progress-text" id="consolePercent">等待中</span>
+            </div>
+            <div class="console-actions" id="consoleActions">
+              <button class="btn btn-primary" id="consolePrimary" type="button">打开启动设置</button>
+              <button class="btn btn-ghost" id="consoleSecondary" type="button" hidden>查看日志</button>
+            </div>
+            <div class="console-footnote" id="consoleFootnote"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="view view-launcher" id="view-launcher" data-view="launcher"
+               role="tabpanel" aria-labelledby="tab-launcher" hidden>
+        <div class="page-scroll">
+          <div class="page-heading">
+            <div>
+              <div class="eyebrow">LAUNCH CONFIGURATION</div>
+              <h1>启动与配置</h1>
+              <p>保留旧启动器的命令封装方式：启动 / 停止、上下文与 KV 切换、doctor 预检和日志查看。</p>
+            </div>
+            <div class="heading-badge">
+              <span class="badge-dot"></span>
+              <span id="headingServiceText">服务未运行</span>
+            </div>
+          </div>
+
+          <div class="launcher-grid">
+            <section class="card config-card" aria-labelledby="configHeading">
+              <div class="card-head">
+                <div>
+                  <h2 id="configHeading">运行配置</h2>
+                  <p>与旧版 <code>basalt-gui.ini</code> 完全兼容，更改会自动保存。</p>
+                </div>
+                <span class="badge" id="configSavedBadge">等待配置</span>
+              </div>
+
+              <form id="configForm" autocomplete="off" novalidate>
+                <div class="field">
+                  <label for="rootInput">Basalt 安装目录</label>
+                  <div class="input-row">
+                    <input id="rootInput" name="root" type="text" spellcheck="false"
+                           placeholder="例如 C:\Basalt">
+                    <button class="btn btn-secondary" id="pickRootButton" type="button">选择目录…</button>
+                  </div>
+                  <p class="hint">目录下应有 <code>bin\basalt.exe</code> 与 <code>models\</code>。</p>
+                </div>
+
+                <div class="field">
+                  <label for="modelSelect">模型文件</label>
+                  <div class="input-row">
+                    <select id="modelSelect" name="model"></select>
+                    <button class="btn btn-secondary" id="refreshModelsButton" type="button">刷新列表</button>
+                  </div>
+                  <p class="hint" id="modelHint">从 <code>models\*.basalt</code> 读取，按文件名排序。</p>
+                </div>
+
+                <div class="field-row">
+                  <div class="field">
+                    <label for="contextInput">上下文</label>
+                    <input id="contextInput" name="context" type="text" inputmode="numeric"
+                           list="contextChoices" spellcheck="false">
+                    <datalist id="contextChoices"></datalist>
+                  </div>
+                  <div class="field">
+                    <label for="kvSelect">KV 精度</label>
+                    <select id="kvSelect" name="kv"></select>
+                  </div>
+                  <div class="field field-port">
+                    <label for="portInput">端口</label>
+                    <input id="portInput" name="port" type="number" min="1" max="65535" step="1"
+                           inputmode="numeric">
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label for="extraInput">附加参数</label>
+                  <input id="extraInput" name="extra" type="text" spellcheck="false"
+                         placeholder="--drafter mtp --ple-io direct --vision dynamic --fit-max-tokens">
+                  <p class="hint">原样追加到 <code>serve</code> / <code>doctor</code> 命令，不经过 shell。</p>
+                </div>
+
+                <div class="form-actions">
+                  <button class="btn btn-secondary" id="saveConfigButton" type="button">保存配置</button>
+                  <span class="hint config-path" id="configPathHint"></span>
+                </div>
+              </form>
+            </section>
+
+            <div class="side-stack">
+              <section class="card action-card" aria-labelledby="actionHeading">
+                <div class="card-head">
+                  <div>
+                    <h2 id="actionHeading">服务控制</h2>
+                    <p>服务就绪后，8080 页面会直接嵌入“控制台”。</p>
+                  </div>
+                </div>
+
+                <div class="action-grid">
+                  <button class="btn btn-primary btn-large" id="formStart" type="button">启动服务</button>
+                  <button class="btn btn-danger-ghost btn-large" id="formStop" type="button">停止服务</button>
+                  <button class="btn btn-secondary btn-wide" id="doctorButton" type="button">环境 / GPU 检查（doctor）</button>
+                </div>
+
+                <div class="doctor-summary" id="doctorSummary" hidden></div>
+
+                <div class="command-block">
+                  <div class="command-head">
+                    <span>将执行的命令</span>
+                    <button class="copy-button" id="copyCommandButton" type="button">复制</button>
+                  </div>
+                  <pre class="command-preview" id="commandPreview">正在生成命令预览…</pre>
+                </div>
+
+                <div class="utility-row">
+                  <button class="btn btn-ghost btn-small" id="openBrowserButton" type="button">在浏览器打开</button>
+                  <button class="btn btn-ghost btn-small" id="openLogButton" type="button">用记事本打开日志</button>
+                  <button class="btn btn-ghost btn-small" id="openEngineDirButton" type="button">引擎日志目录</button>
+                </div>
+              </section>
+
+              <div class="notice-card">
+                <div class="notice-mark" aria-hidden="true">i</div>
+                <div>
+                  <strong>关闭窗口不会停止服务</strong>
+                  <p>服务会继续在后台运行，下次打开启动器会自动复用；要结束后台服务请点“停止服务”。</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="view view-logs" id="view-logs" data-view="logs"
+               role="tabpanel" aria-labelledby="tab-logs" hidden>
+        <div class="page-scroll logs-page">
+          <div class="page-heading">
+            <div>
+              <div class="eyebrow">LIVE DIAGNOSTICS</div>
+              <h1>运行日志</h1>
+              <p>左侧是启动器记录的启动命令和健康状态，右侧是模型服务的实时 stdout / stderr。</p>
+            </div>
+            <div class="heading-actions">
+              <label class="check-label" for="autoScrollToggle">
+                <input id="autoScrollToggle" type="checkbox" checked>
+                <span>自动滚动</span>
+              </label>
+              <button class="btn btn-secondary btn-small" id="logsOpenLogButton" type="button">用记事本打开</button>
+            </div>
+          </div>
+
+          <div class="logs-grid">
+            <section class="card log-card" aria-labelledby="launcherLogHeading">
+              <div class="log-card-head">
+                <div>
+                  <h2 id="launcherLogHeading">启动器事件</h2>
+                  <p>启动、停止、状态变化与 doctor 结果</p>
+                </div>
+                <span class="badge" id="launcherLogCount">0 行</span>
+              </div>
+              <pre class="log-output" id="launcherLog" tabindex="0">等待启动器内核…</pre>
+            </section>
+
+            <section class="card log-card" aria-labelledby="serviceLogHeading">
+              <div class="log-card-head">
+                <div>
+                  <h2 id="serviceLogHeading">服务输出</h2>
+                  <p class="log-path" id="serviceLogPath">basalt-gui-server.log</p>
+                </div>
+                <button class="btn btn-secondary btn-small" id="logsOpenEngineDirButton" type="button">引擎日志目录</button>
+              </div>
+              <pre class="log-output" id="serviceLog" tabindex="0">服务尚未启动，暂无输出。</pre>
+            </section>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="statusbar">
+      <div class="footer-left">
+        <span class="footer-dot" id="footerDot" data-tone="idle"></span>
+        <span class="footer-endpoint" id="footerEndpoint">http://127.0.0.1:8080/</span>
+        <span class="footer-divider">/</span>
+        <span class="footer-model" id="footerModel">正在读取配置…</span>
+      </div>
+      <div class="footer-right">
+        <span id="footerVersion">Rust 启动器</span>
+        <span class="footer-divider">/</span>
+        <span>关闭窗口不停止服务</span>
+      </div>
+    </footer>
+  </div>
+
+  <div class="toast-stack" id="toastStack" aria-live="polite" aria-atomic="false"></div>
+
+  <div class="modal-backdrop" id="modalBackdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle"
+         aria-describedby="modalMessage">
+      <div class="modal-badge" id="modalBadge" aria-hidden="true">!</div>
+      <h2 id="modalTitle">请确认</h2>
+      <p class="modal-message" id="modalMessage"></p>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" id="modalCancel" type="button">取消</button>
+        <button class="btn btn-primary" id="modalConfirm" type="button">确认</button>
+      </div>
+    </div>
+  </div>
+
+  <noscript>
+    <div class="noscript">此启动器界面需要启用 JavaScript 才能连接 Rust 内核。</div>
+  </noscript>
+  <script src="/app.js"></script>
+</body>
+</html>

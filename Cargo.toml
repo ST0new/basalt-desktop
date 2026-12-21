@@ -1,0 +1,38 @@
+[package]
+name = "basalt-desktop"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.77"
+description = "Basalt 桌面启动器：启动本地服务并把 8080 控制台嵌入 WebView2"
+license = "MIT"
+repository = "https://github.com/ST0new/basalt-desktop"
+
+[[bin]]
+name = "basalt-desktop"
+path = "src/main.rs"
+
+[dependencies]
+open = "5.3.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tao = "0.35.3"
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_System_Console",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_Storage_FileSystem",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_WindowsAndMessaging",
+] }
+wry = "0.55.1"
+
+[dev-dependencies]
+tempfile = "3.27.0"
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+strip = true
+panic = "abort"

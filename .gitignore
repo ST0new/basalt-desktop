@@ -1,0 +1,7 @@
+/target/
+/basalt-gui.ini
+/basalt-gui-server.log
+/BasaltSimpleLauncher.exe
+/*.WebView2/
+/webview-data/
+*.pdb

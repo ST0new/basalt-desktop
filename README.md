@@ -1,0 +1,124 @@
+# Basalt Desktop
+
+Basalt Desktop 是一个 Windows 桌面启动器，用于启动和管理本地 Basalt 服务，并将启动就绪后的 `http://127.0.0.1:8080/` 控制台直接嵌入窗口。
+
+项目使用 Rust 编写，界面基于 `tao` 与 `wry`（系统 WebView2）。
+
+此项目仅做快捷打开功能和参数配置，不参与 Basalt 的安装和模型的下载
+
+仓库地址：<https://github.com/ST0new/basalt-desktop>
+
+![Basalt Desktop 内嵌 8080 控制台](docs/screenshot-console-embedded.png)
+
+也可以查看[启动与配置界面](docs/screenshot-launcher.png)。
+
+## 功能
+
+- 读取 `basalt-gui.ini` 配置，默认服务端口 `8080`
+- 选择 Basalt 目录，扫描 `models/*.basalt` 并自动选择模型
+- 启动、停止本地 Basalt 服务；已有 Basalt 在运行时直接复用
+- 轮询 `/health`，显示模型加载进度
+- 服务就绪后在窗口内嵌 8080 控制台
+- 运行 `doctor` 预检，查看启动器事件和服务输出
+- 复制启动命令、在浏览器打开控制台、打开日志
+- 关闭窗口不会停止后台服务
+
+## 环境要求
+
+- Windows 10 1903+ 或 Windows 11（x64）
+- Microsoft Edge WebView2 Runtime
+- 构建：Rust 1.77+、MSVC 生成工具
+- 一个可用的 Basalt 安装与 `.basalt` 模型（本仓库不包含 Basalt 本体或模型）
+
+## 快速开始
+
+### 获取源码
+
+```powershell
+git clone https://github.com/ST0new/basalt-desktop.git
+cd basalt-desktop
+```
+
+### 构建
+
+```powershell
+.\build.ps1
+```
+
+构建脚本会执行 `cargo build --release`，并把产物复制为项目根目录的 `BasaltSimpleLauncher.exe`。依赖已有本地缓存时可使用 `.\build.ps1 -Offline`。
+
+也可以直接使用 Cargo：
+
+```powershell
+cargo build --release
+cargo test
+```
+
+### 使用
+
+1. 启动构建生成的 `BasaltSimpleLauncher.exe`
+2. 在“启动器”页选择 Basalt 安装目录和模型
+3. 点击“启动服务”；服务就绪后，控制台会自动显示在“控制台”页
+4. 要结束后台服务，点击“停止服务”
+
+配置会保存在 exe 同目录的 `basalt-gui.ini`。
+
+## 配置
+
+`basalt-gui.ini` 与 exe 放在同一目录，使用 `Key=Value` 格式。可以复制 [basalt-gui.example.ini](basalt-gui.example.ini) 后修改，也可以直接在启动器界面中选择目录和模型：
+
+| 配置项 | 说明 |
+| --- | --- |
+| `Root` | Basalt 安装目录，目录下应有 `bin\basalt.exe` 和 `models\` |
+| `Model` | `.basalt` 模型路径；留空时自动选择 `models` 下的首个模型 |
+| `Context` | 最大上下文，默认 `32768` |
+| `Kv` | KV 精度，默认 `int8` |
+| `Extra` | 追加给 `serve` / `doctor` 的参数 |
+| `Port` | 服务和内嵌控制台的端口，默认 `8080` |
+
+## 工作方式
+
+Rust 负责进程管理、`/health` 检查、日志读取和界面数据，WebView2 通过 `wry` 承载。应用只在 `127.0.0.1` 上提供内嵌的本地壳页面，服务就绪后用 iframe 加载 `http://127.0.0.1:<Port>/`。不需要反向代理，也不修改 Basalt 本体。
+
+## 灵感来源
+
+灵感来自 [Autoramurp/basalt-control-panel](https://github.com/Autoramurp/basalt-control-panel)。感谢原作者和贡献者。
+
+原项目同样采用 MIT License，版权声明为 `Copyright (c) 2026 Basalt 控制台 contributors`，许可原文见 [上游 LICENSE](https://github.com/Autoramurp/basalt-control-panel/blob/main/LICENSE)。
+
+## 许可 / License
+
+本项目采用 MIT License：
+
+```text
+MIT License
+
+Copyright (c) 2026 ST0new
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+完整许可文本也保存在 [LICENSE](LICENSE)。
+
+## 注意事项
+
+- 内嵌控制台依赖 Basalt 页面的 CSP 允许来自回环地址的嵌入；如果不允许，可使用“在浏览器打开”。
+- 关闭窗口不会停止服务，需要停止时请点击“停止服务”。
+- 服务日志写在 exe 同目录的 `basalt-gui-server.log`，引擎日志位于 `%USERPROFILE%\.cache\basalt`。
+- WebView2 数据保存在 `%LOCALAPPDATA%\BasaltDesktop\WebView2`。
