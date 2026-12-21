@@ -41,20 +41,38 @@ git clone https://github.com/ST0new/basalt-desktop.git
 cd basalt-desktop
 ```
 
-### 构建
+### 本地打包
+
+需要先安装 Rust 1.77+ 和 MSVC 生成工具（Visual Studio 2022 的“使用 C++ 的桌面开发”）。打包前请先关闭正在运行的 `BasaltSimpleLauncher.exe`，否则覆盖 exe 会失败。
+
+推荐使用构建脚本。它会执行 `cargo build --release`，并把产物复制到项目根目录：
 
 ```powershell
 .\build.ps1
 ```
 
-构建脚本会执行 `cargo build --release`，并把产物复制为项目根目录的 `BasaltSimpleLauncher.exe`。依赖已有本地缓存时可使用 `.\build.ps1 -Offline`。
+依赖已有本地缓存时，可以完全离线构建：
 
-也可以直接使用 Cargo：
+```powershell
+.\build.ps1 -Offline
+```
+
+产物是项目根目录的 `BasaltSimpleLauncher.exe`，Cargo 的原始产物位于 `target\release\basalt-desktop.exe`。
+
+也可以手动构建和复制：
 
 ```powershell
 cargo build --release
-cargo test
+Copy-Item .\target\release\basalt-desktop.exe .\BasaltSimpleLauncher.exe -Force
 ```
+
+需要分发压缩包时，可把 exe、说明文档和配置示例打成一个 zip：
+
+```powershell
+Compress-Archive -Path .\BasaltSimpleLauncher.exe, .\README.md, .\LICENSE, .\basalt-gui.example.ini -DestinationPath .\basalt-desktop-windows-x64.zip -Force
+```
+
+分发包只应包含生成的可执行文件和文档，不要带上本机的 `basalt-gui.ini`、`basalt-gui-server.log` 或 `target\`。
 
 ### 使用
 
