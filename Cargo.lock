@@ -38,6 +38,7 @@ dependencies = [
  "open",
  "serde",
  "serde_json",
+ "sha2",
  "tao",
  "tempfile",
  "windows-sys 0.61.2",

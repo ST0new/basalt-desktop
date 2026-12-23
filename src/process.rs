@@ -225,6 +225,9 @@ pub fn spawn_serve(cfg: &AppConfig, log_path: &Path) -> io::Result<Child> {
         .arg("--kv")
         .arg(cfg.kv.trim());
     append_extra_args(&mut command, &cfg.extra);
+    for (flag, value) in cfg.structured_extra_args() {
+        command.arg(flag).arg(value);
+    }
     command
         .current_dir(&cfg.root)
         .stdin(Stdio::null())
@@ -247,6 +250,9 @@ pub fn run_doctor(cfg: &AppConfig) -> io::Result<DoctorResult> {
         .arg("--kv")
         .arg(cfg.kv.trim());
     append_extra_args(&mut command, &cfg.extra);
+    for (flag, value) in cfg.structured_extra_args() {
+        command.arg(flag).arg(value);
+    }
     command
         .current_dir(&cfg.root)
         .stdin(Stdio::null())

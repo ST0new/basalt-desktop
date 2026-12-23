@@ -37,8 +37,6 @@
           <span class="status-dot"></span>
           <span id="statusText">正在检测…</span>
         </div>
-        <button class="btn btn-secondary compact" id="topStop" type="button" hidden>停止服务</button>
-        <button class="btn btn-primary compact" id="topStart" type="button" hidden>启动服务</button>
       </div>
     </header>
 
@@ -258,7 +256,40 @@
                   <label for="extraInput">附加参数</label>
                   <input id="extraInput" name="extra" type="text" spellcheck="false"
                          placeholder="--drafter mtp --ple-io direct --vision dynamic --fit-max-tokens">
-                  <p class="hint">原样追加到 <code>serve</code> / <code>doctor</code> 命令，不经过 shell。</p>
+                  <p class="hint">其余参数原样追加到 <code>serve</code> / <code>doctor</code> 命令，不经过 shell。</p>
+                </div>
+
+                <div class="engine-extra" aria-labelledby="engineExtraTitle">
+                  <div class="engine-extra-head">
+                    <span class="engine-extra-title" id="engineExtraTitle">更多引擎参数</span>
+                    <span id="engineExtraHint">留空不追加 · 仅支持非负整数</span>
+                  </div>
+                  <div class="engine-extra-grid">
+                    <div class="field">
+                      <label for="specInput">推测长度 <code>--spec</code></label>
+                      <input id="specInput" name="spec" type="number" min="0" step="1"
+                             inputmode="numeric" spellcheck="false" placeholder="留空"
+                             aria-describedby="engineExtraHint">
+                    </div>
+                    <div class="field">
+                      <label for="kvResidentInput">KV 常驻单元 <code>--kv-resident</code></label>
+                      <input id="kvResidentInput" name="kvResident" type="number" min="0" step="1"
+                             inputmode="numeric" spellcheck="false" placeholder="留空"
+                             aria-describedby="engineExtraHint">
+                    </div>
+                    <div class="field">
+                      <label for="vramReserveMibInput">显存保留 MiB <code>--vram-reserve-mib</code></label>
+                      <input id="vramReserveMibInput" name="vramReserveMib" type="number" min="0"
+                             step="1" inputmode="numeric" spellcheck="false" placeholder="留空"
+                             aria-describedby="engineExtraHint">
+                    </div>
+                    <div class="field">
+                      <label for="ramReserveMibInput">内存保留 MiB <code>--ram-reserve-mib</code></label>
+                      <input id="ramReserveMibInput" name="ramReserveMib" type="number" min="0"
+                             step="1" inputmode="numeric" spellcheck="false" placeholder="留空"
+                             aria-describedby="engineExtraHint">
+                    </div>
+                  </div>
                 </div>
 
                 <div class="form-actions">
@@ -309,6 +340,46 @@
               </div>
             </div>
           </div>
+
+          <section class="card update-card" id="updateCard" aria-labelledby="updateHeading">
+            <div class="update-head">
+              <div>
+                <h2 id="updateHeading">Basalt 引擎更新</h2>
+                <p>从 GitHub 官方 Release 检查并更新 Windows x64 版本。更新会替换程序文件并运行 uv sync，models 目录保持不变。</p>
+              </div>
+              <span class="badge update-badge" id="updateBadge" data-tone="idle">未检查</span>
+            </div>
+            <div class="update-versions">
+              <div class="update-version-cell">
+                <span>当前版本</span>
+                <strong id="updateCurrent">未检查</strong>
+                <small id="updateCurrentNote">点击“检查更新”读取本机版本</small>
+              </div>
+              <div class="update-version-cell">
+                <span>官方最新</span>
+                <strong id="updateLatest">未检查</strong>
+                <small id="updateLatestNote">来源：github.com/jesdga95/basalt</small>
+              </div>
+              <div class="update-actions">
+                <button class="btn btn-secondary" id="checkUpdateButton" type="button">检查更新</button>
+                <button class="btn btn-primary" id="installUpdateButton" type="button" hidden>更新 Basalt</button>
+              </div>
+            </div>
+            <div class="update-progress-row" id="updateProgressRow" hidden>
+              <progress class="update-progress" id="updateProgress" max="100"></progress>
+              <span class="update-progress-text" id="updateProgressText"></span>
+            </div>
+            <div class="update-proxy-row">
+              <label for="updateProxyInput">更新代理（可选）</label>
+              <input id="updateProxyInput" type="text" spellcheck="false" autocomplete="off"
+                     placeholder="例如 socks5h://127.0.0.1:10808 或 http://127.0.0.1:7890">
+              <span class="hint">检查/下载 Basalt 更新时使用，留空则直连 GitHub。</span>
+            </div>
+            <div class="update-foot">
+              <p class="update-message" id="updateMessage">点击“检查更新”读取当前版本并查询官方最新 Release。更新前需要先停止 Basalt 服务。</p>
+              <a class="update-release-link" id="updateReleaseLink" target="_blank" rel="noopener" hidden>查看官方发布页</a>
+            </div>
+          </section>
         </div>
       </section>
 

@@ -24,7 +24,12 @@ pub struct AppConfig {
     pub context: String,
     pub kv: String,
     pub extra: String,
+    pub spec: String,
+    pub kv_resident: String,
+    pub vram_reserve_mib: String,
+    pub ram_reserve_mib: String,
     pub port: String,
+    pub update_proxy: String,
 }
 
 impl Default for AppConfig {
@@ -35,21 +40,75 @@ impl Default for AppConfig {
             context: DEFAULT_CONTEXT.to_string(),
             kv: DEFAULT_KV.to_string(),
             extra: DEFAULT_EXTRA.to_string(),
+            spec: String::new(),
+            kv_resident: String::new(),
+            vram_reserve_mib: String::new(),
+            ram_reserve_mib: String::new(),
             port: DEFAULT_PORT.to_string(),
+            update_proxy: String::new(),
         }
     }
 }
 
 impl AppConfig {
     pub fn trimmed(&self) -> Self {
-        Self {
+        let mut config = Self {
             root: self.root.trim().to_string(),
             model: self.model.trim().to_string(),
             context: self.context.trim().to_string(),
             kv: self.kv.trim().to_string(),
             extra: self.extra.trim().to_string(),
+            spec: self.spec.trim().to_string(),
+            kv_resident: self.kv_resident.trim().to_string(),
+            vram_reserve_mib: self.vram_reserve_mib.trim().to_string(),
+            ram_reserve_mib: self.ram_reserve_mib.trim().to_string(),
             port: self.port.trim().to_string(),
+            update_proxy: self.update_proxy.trim().to_string(),
+        };
+        config.absorb_structured_extra();
+        config
+    }
+
+    fn absorb_structured_extra(&mut self) {
+        let (remaining, found) = extract_structured_extra(&self.extra);
+        if let Some(value) = found[0].as_ref() {
+            if self.spec.is_empty() {
+                self.spec = value.clone();
+            }
         }
+        if let Some(value) = found[1].as_ref() {
+            if self.kv_resident.is_empty() {
+                self.kv_resident = value.clone();
+            }
+        }
+        if let Some(value) = found[2].as_ref() {
+            if self.vram_reserve_mib.is_empty() {
+                self.vram_reserve_mib = value.clone();
+            }
+        }
+        if let Some(value) = found[3].as_ref() {
+            if self.ram_reserve_mib.is_empty() {
+                self.ram_reserve_mib = value.clone();
+            }
+        }
+        if let Some(remaining) = remaining {
+            self.extra = remaining;
+        }
+    }
+
+    pub fn structured_extra_args(&self) -> Vec<(&'static str, &str)> {
+        let mut args = Vec::new();
+        for (flag, value) in [
+            ("--spec", self.spec.trim()),
+            ("--kv-resident", self.kv_resident.trim()),
+            ("--vram-reserve-mib", self.vram_reserve_mib.trim()),
+            ("--ram-reserve-mib", self.ram_reserve_mib.trim()),
+        ] {
+            if !value.is_empty() {
+                args.push((flag, value));
+            }
+        }
+        args
     }
 
     pub fn port_number(&self) -> Option<u16> {
@@ -93,6 +152,20 @@ impl AppConfig {
             return Err("请选择 KV 精度（不确定就用 int8，与你之前的命令一致）。".to_string());
         }
 
+        for (label, value) in [
+            ("--spec", self.spec.trim()),
+            ("--kv-resident", self.kv_resident.trim()),
+            ("--vram-reserve-mib", self.vram_reserve_mib.trim()),
+            ("--ram-reserve-mib", self.ram_reserve_mib.trim()),
+        ] {
+            if value.is_empty() {
+                continue;
+            }
+            if !value.chars().all(|ch| ch.is_ascii_digit()) || value.parse::<u64>().is_err() {
+                return Err(format!("{label} 必须是非负整数（留空则不追加）。"));
+            }
+        }
+
         Ok(())
     }
 
@@ -121,6 +194,10 @@ impl AppConfig {
         let extra = self.extra.trim();
         if !extra.is_empty() {
             parts.push(extra.to_string());
+        }
+        for (flag, value) in self.structured_extra_args() {
+            parts.push(flag.to_string());
+            parts.push(value.to_string());
         }
         parts.join(" ")
     }
@@ -158,6 +235,144 @@ pub fn quote_arg(value: &str) -> String {
     out
 }
 
+fn structured_extra_slot(flag: &str) -> Option<usize> {
+    match flag.to_ascii_lowercase().as_str() {
+        "--spec" => Some(0),
+        "--kv-resident" => Some(1),
+        "--vram-reserve-mib" => Some(2),
+        "--ram-reserve-mib" => Some(3),
+        _ => None,
+    }
+}
+
+fn extract_structured_extra(input: &str) -> (Option<String>, [Option<String>; 4]) {
+    let Ok(tokens) = split_windows_args(input) else {
+        return (None, Default::default());
+    };
+    let mut kept = Vec::new();
+    let mut found: [Option<String>; 4] = Default::default();
+    let mut changed = false;
+    let mut index = 0usize;
+    while index < tokens.len() {
+        let token = &tokens[index];
+        let (slot, inline) = if let Some((flag, value)) = token.split_once('=') {
+            (structured_extra_slot(flag), Some(value))
+        } else {
+            (structured_extra_slot(token), None)
+        };
+        let Some(slot) = slot else {
+            kept.push(token.clone());
+            index += 1;
+            continue;
+        };
+        let value = if let Some(value) = inline {
+            Some(value)
+        } else if index + 1 < tokens.len() && !tokens[index + 1].starts_with('-') {
+            Some(tokens[index + 1].as_str())
+        } else {
+            None
+        };
+        let value_is_valid = value.is_some_and(|value| {
+            let value = value.trim();
+            !value.is_empty()
+                && value.chars().all(|ch| ch.is_ascii_digit())
+                && value.parse::<u64>().is_ok()
+        });
+        if value_is_valid {
+            let value = value.unwrap_or_default().trim().to_string();
+            found[slot] = Some(value);
+            changed = true;
+            index += if inline.is_some() { 1 } else { 2 };
+            continue;
+        }
+        kept.push(token.clone());
+        index += 1;
+        if inline.is_none() && value.is_some() && index < tokens.len() {
+            kept.push(tokens[index].clone());
+            index += 1;
+        }
+    }
+    if changed {
+        (Some(join_windows_args(&kept)), found)
+    } else {
+        (None, found)
+    }
+}
+
+fn join_windows_args(tokens: &[String]) -> String {
+    tokens
+        .iter()
+        .map(|token| {
+            if token.is_empty() || token.chars().any(|ch| ch.is_whitespace() || ch == '"') {
+                quote_arg(token)
+            } else {
+                token.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn split_windows_args(input: &str) -> Result<Vec<String>, ()> {
+    let chars: Vec<char> = input.chars().collect();
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut in_quotes = false;
+    let mut started = false;
+    let mut index = 0usize;
+    while index < chars.len() {
+        let ch = chars[index];
+        if ch == '\\' {
+            let start = index;
+            while index < chars.len() && chars[index] == '\\' {
+                index += 1;
+            }
+            let count = index - start;
+            if index < chars.len() && chars[index] == '"' {
+                for _ in 0..count / 2 {
+                    current.push('\\');
+                }
+                if count % 2 == 1 {
+                    current.push('"');
+                } else {
+                    in_quotes = !in_quotes;
+                }
+                index += 1;
+            } else {
+                for _ in 0..count {
+                    current.push('\\');
+                }
+            }
+            started = true;
+            continue;
+        }
+        if ch == '"' {
+            in_quotes = !in_quotes;
+            started = true;
+            index += 1;
+            continue;
+        }
+        if ch.is_whitespace() && !in_quotes {
+            if started {
+                tokens.push(std::mem::take(&mut current));
+                started = false;
+            }
+            index += 1;
+            continue;
+        }
+        current.push(ch);
+        started = true;
+        index += 1;
+    }
+    if in_quotes {
+        return Err(());
+    }
+    if started {
+        tokens.push(current);
+    }
+    Ok(tokens)
+}
+
 pub fn exe_dir() -> PathBuf {
     std::env::current_exe()
         .ok()
@@ -181,13 +396,22 @@ pub fn engine_log_dir() -> PathBuf {
         .join("basalt")
 }
 
-/// WebView2 的浏览器缓存放在用户本地应用数据中，不写入 exe 所在目录。
-pub fn webview_data_dir() -> PathBuf {
+/// 应用私有数据（不随源码仓库分发，也不写入 exe 所在目录）。
+pub fn app_data_dir() -> PathBuf {
     std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(exe_dir)
         .join("BasaltDesktop")
-        .join("WebView2")
+}
+
+/// WebView2 的浏览器缓存放在用户本地应用数据中，不写入 exe 所在目录。
+pub fn webview_data_dir() -> PathBuf {
+    app_data_dir().join("WebView2")
+}
+
+/// 手动更新的下载缓存。
+pub fn updates_dir() -> PathBuf {
+    app_data_dir().join("updates")
 }
 
 pub fn load_config() -> AppConfig {
@@ -219,6 +443,11 @@ impl AppConfig {
                     "Context" => cfg.context = value.to_string(),
                     "Kv" => cfg.kv = value.to_string(),
                     "Extra" => cfg.extra = value.to_string(),
+                    "Spec" => cfg.spec = value.to_string(),
+                    "KvResident" => cfg.kv_resident = value.to_string(),
+                    "VramReserveMib" => cfg.vram_reserve_mib = value.to_string(),
+                    "RamReserveMib" => cfg.ram_reserve_mib = value.to_string(),
+                    "UpdateProxy" => cfg.update_proxy = value.to_string(),
                     "Port" => cfg.port = value.to_string(),
                     _ => {}
                 }
@@ -248,7 +477,12 @@ impl AppConfig {
         let _ = writeln!(out, "Context={}", self.context);
         let _ = writeln!(out, "Kv={}", self.kv);
         let _ = writeln!(out, "Extra={}", self.extra);
+        let _ = writeln!(out, "Spec={}", self.spec);
+        let _ = writeln!(out, "KvResident={}", self.kv_resident);
+        let _ = writeln!(out, "VramReserveMib={}", self.vram_reserve_mib);
+        let _ = writeln!(out, "RamReserveMib={}", self.ram_reserve_mib);
         let _ = writeln!(out, "Port={}", self.port);
+        let _ = writeln!(out, "UpdateProxy={}", self.update_proxy);
         fs::write(path, out.as_bytes())
     }
 }
@@ -317,6 +551,10 @@ mod tests {
         assert_eq!(cfg.kv, "nvfp4");
         assert_eq!(cfg.port, "18080");
         assert_eq!(cfg.extra, "--vision dynamic --fit-max-tokens");
+        assert!(cfg.spec.is_empty());
+        assert!(cfg.kv_resident.is_empty());
+        assert!(cfg.vram_reserve_mib.is_empty());
+        assert!(cfg.ram_reserve_mib.is_empty());
         assert!(cfg.model.ends_with("A.basalt"));
         assert_eq!(cfg.port_number(), Some(18080));
     }
@@ -331,7 +569,12 @@ mod tests {
             context: "131072".to_string(),
             kv: "int8".to_string(),
             extra: "--drafter mtp --vision dynamic".to_string(),
+            spec: "5".to_string(),
+            kv_resident: "8192".to_string(),
+            vram_reserve_mib: "512".to_string(),
+            ram_reserve_mib: "4096".to_string(),
             port: "8080".to_string(),
+            update_proxy: "socks5h://127.0.0.1:10808".to_string(),
         };
         cfg.save_to(&ini).unwrap();
         let bytes = fs::read(&ini).unwrap();
@@ -351,6 +594,63 @@ mod tests {
             r#""C:\path with space\\""#
         );
         assert_eq!(quote_arg("plain"), r#""plain""#);
+    }
+
+    #[test]
+    fn splits_quoted_extra_arguments() {
+        assert_eq!(
+            split_windows_args("--vision \"dynamic mode\" --path \"C:\\Program Files\\x\"")
+                .unwrap(),
+            vec![
+                "--vision".to_string(),
+                "dynamic mode".to_string(),
+                "--path".to_string(),
+                r"C:\Program Files\x".to_string()
+            ]
+        );
+        assert!(split_windows_args("--x \"unterminated").is_err());
+    }
+
+    #[test]
+    fn migrates_structured_engine_flags_from_extra() {
+        let cfg = AppConfig {
+            extra: "--drafter mtp --vision \"dynamic mode\" --spec 5 --kv-resident=8192 --vram-reserve-mib 512 --ram-reserve-mib 4096 --vram-reserve-mib 512 --unknown keep".to_string(),
+            ..AppConfig::default()
+        }
+        .trimmed();
+        assert_eq!(cfg.spec, "5");
+        assert_eq!(cfg.kv_resident, "8192");
+        assert_eq!(cfg.vram_reserve_mib, "512");
+        assert_eq!(cfg.ram_reserve_mib, "4096");
+        assert_eq!(
+            cfg.extra,
+            "--drafter mtp --vision \"dynamic mode\" --unknown keep"
+        );
+    }
+
+    #[test]
+    fn explicit_structured_fields_win_and_remove_extra_duplicates() {
+        let cfg = AppConfig {
+            extra: "--spec 5 --kv-resident=8192 --fit-max-tokens".to_string(),
+            spec: "7".to_string(),
+            ..AppConfig::default()
+        }
+        .trimmed();
+        assert_eq!(cfg.spec, "7");
+        assert_eq!(cfg.kv_resident, "8192");
+        assert_eq!(cfg.extra, "--fit-max-tokens");
+    }
+
+    #[test]
+    fn leaves_malformed_structured_flags_in_extra() {
+        let cfg = AppConfig {
+            extra: "--spec abc --kv-resident".to_string(),
+            ..AppConfig::default()
+        }
+        .trimmed();
+        assert_eq!(cfg.extra, "--spec abc --kv-resident");
+        assert!(cfg.spec.is_empty());
+        assert!(cfg.kv_resident.is_empty());
     }
 
     #[test]
@@ -378,6 +678,13 @@ mod tests {
         cfg.kv.clear();
         assert!(cfg.validate(true).unwrap_err().contains("KV"));
         cfg.kv = "int8".to_string();
+        cfg.spec = "5".to_string();
+        assert!(cfg.validate(true).is_ok());
+        cfg.spec = "abc".to_string();
+        assert!(cfg.validate(true).unwrap_err().contains("--spec"));
+        cfg.spec = "0".to_string();
+        assert!(cfg.validate(true).is_ok());
+        cfg.spec.clear();
         cfg.model = temp
             .path()
             .join("missing.basalt")
@@ -395,13 +702,21 @@ mod tests {
             context: "32768".to_string(),
             kv: "int8".to_string(),
             extra: "--drafter mtp --vision dynamic".to_string(),
+            spec: "5".to_string(),
+            kv_resident: "8192".to_string(),
+            vram_reserve_mib: "512".to_string(),
+            ram_reserve_mib: "4096".to_string(),
             port: "8080".to_string(),
+            update_proxy: String::new(),
         };
         let command = cfg.display_command();
         assert!(command.starts_with(
-            r#""C:\Program Files\Basalt\bin\basalt.exe" serve "C:\Program Files\Basalt\models\m.basalt" --port 8080 --max-context 32768 --kv int8 --drafter mtp --vision dynamic"#
+            r#""C:\Program Files\Basalt\bin\basalt.exe" serve "C:\Program Files\Basalt\models\m.basalt" --port 8080 --max-context 32768 --kv int8 --drafter mtp --vision dynamic --spec 5 --kv-resident 8192 --vram-reserve-mib 512 --ram-reserve-mib 4096"#
         ));
         let doctor = cfg.doctor_command();
         assert!(doctor.contains(r#"basalt.exe" doctor "#));
+        assert!(doctor.ends_with(
+            "--spec 5 --kv-resident 8192 --vram-reserve-mib 512 --ram-reserve-mib 4096"
+        ));
     }
 }

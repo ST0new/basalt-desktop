@@ -4,7 +4,7 @@ Basalt Desktop 是一个 Windows 桌面启动器，用于启动和管理本地 B
 
 项目使用 Rust 编写，界面基于 `tao` 与 `wry`（系统 WebView2）。
 
-此项目仅做快捷打开功能和参数配置，不参与 Basalt 的安装和模型的下载
+此项目提供快捷启动、参数配置和 Basalt 程序文件的检查 / 手动更新，不负责首次安装 Basalt，也不下载模型。
 
 仓库地址：<https://github.com/ST0new/basalt-desktop>
 
@@ -14,6 +14,8 @@ Basalt Desktop 是一个 Windows 桌面启动器，用于启动和管理本地 B
 
 ![系统性能监控页](docs/screenshot-monitor.png)
 
+![Basalt 引擎更新](docs/screenshot-update.png)
+
 ## 功能
 
 - 读取 `basalt-gui.ini` 配置，默认服务端口 `8080`
@@ -22,6 +24,8 @@ Basalt Desktop 是一个 Windows 桌面启动器，用于启动和管理本地 B
 - 轮询 `/health`，显示模型加载进度
 - 服务就绪后在窗口内嵌 8080 控制台
 - 实时监控 CPU、内存、NVIDIA GPU 与磁盘状态
+- 把 `--spec`、`--kv-resident`、`--ram-reserve-mib`、`--vram-reserve-mib` 从附加参数解析为独立数字控件
+- 手动检查 Basalt 官方 Release 并更新 Windows x64 程序，保留 `models`，支持 SHA-256 校验与失败回滚
 - 运行 `doctor` 预检，查看启动器事件和服务输出
 - 复制启动命令、在浏览器打开控制台、打开日志
 - 关闭窗口不会停止后台服务
@@ -32,10 +36,43 @@ Basalt Desktop 是一个 Windows 桌面启动器，用于启动和管理本地 B
 
 CPU、内存、磁盘与运行时间来自 Windows 系统 API；GPU 指标通过 `nvidia-smi` 获取，仅支持 NVIDIA GPU。也可以运行 `.\BasaltSimpleLauncher.exe --telemetry` 打印一次当前遥测 JSON 用于排查问题。
 
+## 更多引擎参数
+
+“附加参数”中的以下引擎选项会被自动识别并迁移到独立数字控件，也可以直接在控件中填写（留空表示不追加，只接受非负整数）：
+
+| 控件 | 追加的参数 |
+| --- | --- |
+| 推测长度 | `--spec N` |
+| KV 常驻单元 | `--kv-resident N` |
+| 显存保留 MiB | `--vram-reserve-mib N` |
+| 内存保留 MiB | `--ram-reserve-mib N` |
+
+迁移兼容 `--flag value` 与 `--flag=value` 两种写法；同一 flag 出现多次时以最后一个有效值为准，并从 `Extra` 中移除，避免重复追加。已填写的独立字段优先。`--drafter`、`--ple-io`、`--vision`、`--fit-max-tokens` 等其他参数仍原样写入“附加参数”。四个独立字段会自动合并到 `serve` 和 `doctor` 命令末尾。
+
+## 手动更新 Basalt
+
+在“启动器”页底部的“Basalt 引擎更新”卡片点击“检查更新”。启动器会读取当前 `bin\basalt.exe --version`，并查询 [jesdga95/basalt](https://github.com/jesdga95/basalt) 的最新官方 Release。有新版时，先停止 Basalt 服务，再点击“更新到 vX.Y.Z”并确认。
+
+更新会替换官方包中的程序文件（`bin`、`data`、`docs`、`serve`、`tools`、`pyproject.toml`、`uv.lock` 与文档），并运行 `uv sync --frozen` 原地更新现有的 `.venv`；`models` 目录和用户自建文件保持不变。
+
+- 压缩包从 GitHub 官方 Release 下载，按 Release 公布的 SHA-256 校验；下载使用 Windows 自带的 `curl.exe`，解压使用 `tar.exe`
+- 更新前会备份旧的程序文件和 `.venv`；下载、解压、替换、`uv sync` 或版本核验任一步失败，会自动回滚到原版本
+- 检查/更新期间会锁定服务操作，更新完成前无法关闭窗口
+- 需要访问 GitHub 与 PyPI；如果网络不能直连，可在卡片的“更新代理（可选）”中填写代理，例如 `socks5h://127.0.0.1:10808` 或 `http://127.0.0.1:7890`。该值保存为 `UpdateProxy`
+
+命令行可以执行同一套流程（仍需先停止服务）：
+
+```powershell
+.\BasaltSimpleLauncher.exe --update-basalt
+```
+
+更新包与 uv 缓存优先放在 `%LOCALAPPDATA%\BasaltDesktop\updates`；如果该目录不可写，会回退到启动器 exe 同目录的 `updates\`。仅支持 Windows x64 官方发行包；如果安装目录是手动编译的源码树，请勿用它覆盖。
+
 ## 环境要求
 
 - Windows 10 1903+ 或 Windows 11（x64）
 - Microsoft Edge WebView2 Runtime
+- 更新 Basalt：Windows 自带的 `curl.exe`、`tar.exe`，以及 PATH 中的 `uv`
 - 构建：Rust 1.77+、MSVC 生成工具
 - 一个可用的 Basalt 安装与 `.basalt` 模型（本仓库不包含 Basalt 本体或模型）
 
@@ -103,7 +140,12 @@ Compress-Archive -Path .\BasaltSimpleLauncher.exe, .\README.md, .\LICENSE, .\bas
 | `Context` | 最大上下文，默认 `32768` |
 | `Kv` | KV 精度，默认 `int8` |
 | `Extra` | 追加给 `serve` / `doctor` 的参数 |
+| `Spec` | 可选，对应 `--spec N` |
+| `KvResident` | 可选，对应 `--kv-resident N` |
+| `VramReserveMib` | 可选，对应 `--vram-reserve-mib N` |
+| `RamReserveMib` | 可选，对应 `--ram-reserve-mib N` |
 | `Port` | 服务和内嵌控制台的端口，默认 `8080` |
+| `UpdateProxy` | 检查/下载 Basalt 更新时使用的代理；留空则直连。例如 `socks5h://127.0.0.1:10808` |
 
 ## 工作方式
 

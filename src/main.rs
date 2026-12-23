@@ -7,6 +7,7 @@ mod health;
 mod process;
 mod telemetry;
 mod ui_server;
+mod updater;
 
 use app::{AppState, UserEvent};
 use config::AppConfig;
@@ -71,6 +72,60 @@ fn main() {
                 "{}",
                 serde_json::to_string_pretty(&sample).unwrap_or_default()
             );
+            return;
+        }
+        Some("--update-basalt") => {
+            attach_parent_console_if_needed();
+            let cfg = config::load_config();
+            let root = PathBuf::from(cfg.root.trim());
+            let port = cfg.port_number().unwrap_or(0);
+            if health::probe(port).is_basalt() {
+                eprintln!("Basalt 正在端口 {port} 上运行，请先停止服务再更新。");
+                std::process::exit(1);
+            }
+            let check = match updater::check_for_update(&root, &cfg.update_proxy) {
+                Ok(check) => check,
+                Err(error) => {
+                    eprintln!("{error}");
+                    std::process::exit(1);
+                }
+            };
+            println!("当前版本：v{}", check.current_version);
+            println!("官方最新：v{}", check.latest_version);
+            if !check.available {
+                println!("已经是最新版本，无需更新。");
+                return;
+            }
+            println!("开始更新到 v{}…", check.latest_version);
+            let mut last_percent = -1i32;
+            let mut progress = |stage: updater::UpdateProgress| match stage {
+                updater::UpdateProgress::Downloading { downloaded, total } => {
+                    let percent = if total > 0 {
+                        (downloaded as f64 / total as f64 * 100.0).round() as i32
+                    } else {
+                        0
+                    };
+                    if percent != last_percent {
+                        last_percent = percent;
+                        println!("下载更新包：{percent}%");
+                    }
+                }
+                updater::UpdateProgress::Verifying => println!("校验 SHA-256…"),
+                updater::UpdateProgress::Extracting => println!("解压更新包…"),
+                updater::UpdateProgress::Installing => println!("安装新的程序文件…"),
+                updater::UpdateProgress::SyncingDependencies => {
+                    println!("更新 Python 环境（uv sync）…")
+                }
+                updater::UpdateProgress::VerifyingVersion => println!("核验新版本…"),
+                updater::UpdateProgress::CleaningUp => println!("清理旧的程序文件…"),
+            };
+            match updater::install_update(&root, &check, &cfg.update_proxy, &mut progress) {
+                Ok(()) => println!("Basalt 已更新到 v{}。", check.latest_version),
+                Err(error) => {
+                    eprintln!("{error}");
+                    std::process::exit(1);
+                }
+            }
             return;
         }
         Some("--version") => {
@@ -237,7 +292,18 @@ fn run_gui(self_test_report: Option<PathBuf>) -> Result<(), Box<dyn std::error::
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
-                *control_flow = ControlFlow::Exit;
+                let updating = shared
+                    .lock()
+                    .map(|state| state.update_in_progress())
+                    .unwrap_or(false);
+                if updating {
+                    let _ = webview.evaluate_script(
+                        "window.dispatchEvent(new Event('basalt-update-close-blocked'));",
+                    );
+                    *control_flow = ControlFlow::Wait;
+                } else {
+                    *control_flow = ControlFlow::Exit;
+                }
             }
             _ => {}
         }
@@ -422,7 +488,7 @@ fn make_icon() -> Option<Icon> {
 
 fn print_help() {
     println!(
-        "Basalt 桌面启动器 {}\n\n用法：\n  BasaltSimpleLauncher.exe              打开图形启动器并内嵌 8080 控制台\n  BasaltSimpleLauncher.exe --print-command  打印将要执行的 serve 命令与日志路径\n  BasaltSimpleLauncher.exe --check-env      打印健康检查与外部 Basalt 监听摘要\n  BasaltSimpleLauncher.exe --telemetry      打印一次系统 CPU / 内存 / GPU / 磁盘遥测 JSON\n  BasaltSimpleLauncher.exe --self-test FILE 隐藏窗口验证 WebView2 IPC 与 8080 嵌页（要求服务就绪）\n  BasaltSimpleLauncher.exe --version\n  BasaltSimpleLauncher.exe --help\n\n配置位于 exe 同目录的 basalt-gui.ini（沿用旧版 Key=Value 格式）。\n关闭窗口不会停止服务；停止服务请在界面中操作。",
+        "Basalt 桌面启动器 {}\n\n用法：\n  BasaltSimpleLauncher.exe              打开图形启动器并内嵌 8080 控制台\n  BasaltSimpleLauncher.exe --print-command  打印将要执行的 serve 命令与日志路径\n  BasaltSimpleLauncher.exe --check-env      打印健康检查与外部 Basalt 监听摘要\n  BasaltSimpleLauncher.exe --telemetry      打印一次系统 CPU / 内存 / GPU / 磁盘遥测 JSON\n  BasaltSimpleLauncher.exe --update-basalt  手动检查并更新 Basalt（需先停止服务）\n  BasaltSimpleLauncher.exe --self-test FILE 隐藏窗口验证 WebView2 IPC 与 8080 嵌页（要求服务就绪）\n  BasaltSimpleLauncher.exe --version\n  BasaltSimpleLauncher.exe --help\n\n配置位于 exe 同目录的 basalt-gui.ini（沿用旧版 Key=Value 格式）。\n关闭窗口不会停止服务；停止服务请在界面中操作。",
         app::APP_VERSION
     );
 }

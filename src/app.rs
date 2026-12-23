@@ -2,6 +2,7 @@ use crate::config::{self, AppConfig, CONTEXT_CHOICES, KV_CHOICES};
 use crate::health::{self, HealthInfo};
 use crate::process::{self, DoctorResult};
 use crate::telemetry::{TelemetryCollector, TelemetrySnapshot};
+use crate::updater::{self, ReleaseCheck, UpdateProgress, UpdateView};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
@@ -47,6 +48,7 @@ pub struct Snapshot {
     pub kv_choices: Vec<String>,
     pub health: HealthInfo,
     pub telemetry: Option<TelemetrySnapshot>,
+    pub basalt_update: UpdateView,
     pub managed: bool,
     pub managed_pid: Option<u32>,
     pub busy: Option<String>,
@@ -65,6 +67,8 @@ pub struct AppState {
     pub models: Vec<String>,
     pub health: HealthInfo,
     telemetry: Option<TelemetrySnapshot>,
+    basalt_update: UpdateView,
+    basalt_update_plan: Option<ReleaseCheck>,
     managed: Option<ManagedServer>,
     exit_notified: bool,
     stop_requested: bool,
@@ -92,6 +96,8 @@ impl AppState {
             models,
             health,
             telemetry: None,
+            basalt_update: UpdateView::default(),
+            basalt_update_plan: None,
             managed: None,
             exit_notified: false,
             stop_requested: false,
@@ -124,6 +130,7 @@ impl AppState {
             kv_choices: KV_CHOICES.iter().map(|item| item.to_string()).collect(),
             health: self.health.clone(),
             telemetry: self.telemetry.clone(),
+            basalt_update: self.basalt_update.clone(),
             managed: self.managed.is_some(),
             managed_pid: self.managed.as_ref().map(|server| server.pid),
             busy: self.busy.clone(),
@@ -136,6 +143,10 @@ impl AppState {
             last_doctor: self.last_doctor.clone(),
             app_version: APP_VERSION.to_string(),
         }
+    }
+
+    pub fn update_in_progress(&self) -> bool {
+        self.busy.as_deref() == Some("update")
     }
 
     fn log(&mut self, text: &str) {
@@ -333,6 +344,8 @@ fn dispatch(shared: &Shared, action: &str, payload: &Value) -> Reply {
         "start_service" => start_service(shared, payload),
         "stop_service" => stop_service(shared, payload),
         "run_doctor" => run_doctor(shared, payload),
+        "check_basalt_update" => check_basalt_update(shared, payload),
+        "install_basalt_update" => install_basalt_update(shared, payload),
         "get_command" => get_command(shared, payload, false),
         "prepare_copy" => get_command(shared, payload, true),
         "open_browser" => open_browser(shared, payload),
@@ -550,8 +563,8 @@ fn stop_service(shared: &Shared, payload: &Value) -> Reply {
     {
         let state = lock_state(shared);
         if let Some(busy) = state.busy.as_deref() {
-            if busy == "start" {
-                return Reply::err("busy", "正在启动服务，请稍候。");
+            if busy == "start" || busy == "update" {
+                return Reply::err("busy", busy_message(busy));
             }
         }
     }
@@ -736,7 +749,264 @@ fn busy_message(busy: &str) -> String {
         "doctor" => "正在执行 doctor 预检，请等待完成。".to_string(),
         "start" => "正在启动服务，请稍候。".to_string(),
         "stop" => "正在停止服务，请稍候。".to_string(),
+        "update" => "正在检查或更新 Basalt，请稍候。".to_string(),
         _ => "上一个操作尚未完成，请稍候。".to_string(),
+    }
+}
+
+fn check_basalt_update(shared: &Shared, payload: &Value) -> Reply {
+    let config = match parse_config_payload(payload) {
+        Ok(config) => config,
+        Err(error) => return Reply::err("invalid_config", error),
+    };
+    {
+        let mut state = lock_state(shared);
+        if let Some(busy) = state.busy.clone() {
+            return Reply::err("busy", busy_message(&busy));
+        }
+        state.busy = Some("update".to_string());
+        state.config = config.clone();
+        state.models = config::models_for_root(&config.root);
+        state.basalt_update.phase = "checking".to_string();
+        state.basalt_update.progress_percent = None;
+        state.basalt_update.error = None;
+        state.basalt_update.message = "正在检查 Basalt 官方最新版本…".to_string();
+    }
+    if let Err(error) = config.save() {
+        let message = format!("保存配置失败：{error}");
+        let mut state = lock_state(shared);
+        state.busy = None;
+        state.basalt_update_plan = None;
+        state.basalt_update.available = false;
+        state.basalt_update.phase = "error".to_string();
+        state.basalt_update.error = Some(message.clone());
+        state.basalt_update.message = message.clone();
+        return Reply::err("io", message);
+    }
+
+    let root_path = config.root.trim().to_string();
+    let result = updater::check_for_update(Path::new(&root_path), &config.update_proxy);
+    let mut state = lock_state(shared);
+    state.busy = None;
+    match result {
+        Ok(check) => {
+            let view = UpdateView::from_check(&check);
+            state.log(&format!(
+                "Basalt 更新检查：当前 v{}，官方最新 v{}。",
+                check.current_version, check.latest_version
+            ));
+            state.basalt_update_plan = if check.available { Some(check) } else { None };
+            state.basalt_update = view.clone();
+            Reply::ok(json!({ "update": view }))
+        }
+        Err(error) => {
+            let message = format!("检查更新失败：{error}");
+            state.basalt_update_plan = None;
+            state.basalt_update.available = false;
+            state.basalt_update.phase = "error".to_string();
+            state.basalt_update.progress_percent = None;
+            state.basalt_update.error = Some(error.clone());
+            state.basalt_update.message = message.clone();
+            state.log(&message);
+            Reply::err("update_check_failed", error)
+        }
+    }
+}
+
+fn install_basalt_update(shared: &Shared, payload: &Value) -> Reply {
+    let config = match parse_config_payload(payload) {
+        Ok(config) => config,
+        Err(error) => return Reply::err("invalid_config", error),
+    };
+    {
+        let mut state = lock_state(shared);
+        if let Some(busy) = state.busy.clone() {
+            return Reply::err("busy", busy_message(&busy));
+        }
+        if state.basalt_update_plan.is_none() || !state.basalt_update.available {
+            return Reply::err(
+                "update_not_checked",
+                "请先点击“检查更新”，确认有可用的 Basalt 新版本。",
+            );
+        }
+        state.busy = Some("update".to_string());
+        state.config = config.clone();
+        state.models = config::models_for_root(&config.root);
+        state.basalt_update.phase = "checking".to_string();
+        state.basalt_update.progress_percent = None;
+        state.basalt_update.error = None;
+        state.basalt_update.message = "正在确认官方最新版本…".to_string();
+    }
+    let reply = install_basalt_update_inner(shared, &config);
+    lock_state(shared).busy = None;
+    reply
+}
+
+fn install_basalt_update_inner(shared: &Shared, config: &AppConfig) -> Reply {
+    let root_path = config.root.trim().to_string();
+    let root = Path::new(&root_path);
+    if root_path.is_empty() || !root.join("bin").join("basalt.exe").is_file() {
+        let message = "找不到 Basalt 引擎，请检查 Basalt 安装目录。".to_string();
+        let mut state = lock_state(shared);
+        state.basalt_update_plan = None;
+        state.basalt_update.available = false;
+        state.basalt_update.phase = "error".to_string();
+        state.basalt_update.error = Some(message.clone());
+        state.basalt_update.message = message.clone();
+        return Reply::err("invalid", message);
+    }
+    if let Err(error) = config.save() {
+        let message = format!("保存配置失败：{error}");
+        let mut state = lock_state(shared);
+        state.basalt_update.phase = "error".to_string();
+        state.basalt_update.error = Some(message.clone());
+        state.basalt_update.message = message.clone();
+        return Reply::err("io", message);
+    }
+
+    let port = config.port_number().unwrap_or(0);
+    let fresh = health::probe(port);
+    let managed = {
+        let mut state = lock_state(shared);
+        state.health = fresh.clone();
+        state.managed.is_some()
+    };
+    if managed || fresh.is_basalt() {
+        let message = "请先停止 Basalt 服务，再点击“更新 Basalt”。".to_string();
+        let mut state = lock_state(shared);
+        state.basalt_update.available = true;
+        state.basalt_update.phase = "available".to_string();
+        state.basalt_update.progress_percent = None;
+        state.basalt_update.error = None;
+        state.basalt_update.message = message.clone();
+        return Reply::err("service_running", message);
+    }
+
+    let check = match updater::check_for_update(root, &config.update_proxy) {
+        Ok(check) => check,
+        Err(error) => {
+            let message = format!("检查更新失败：{error}");
+            let mut state = lock_state(shared);
+            state.basalt_update_plan = None;
+            state.basalt_update.available = false;
+            state.basalt_update.phase = "error".to_string();
+            state.basalt_update.progress_percent = None;
+            state.basalt_update.error = Some(error.clone());
+            state.basalt_update.message = message.clone();
+            state.log(&message);
+            return Reply::err("update_check_failed", error);
+        }
+    };
+    if !check.available {
+        let view = UpdateView::from_check(&check);
+        let message = format!("当前已是最新版本 v{}。", check.current_version);
+        let mut state = lock_state(shared);
+        state.log(&message);
+        state.basalt_update_plan = None;
+        state.basalt_update = view;
+        state.basalt_update.phase = "up_to_date".to_string();
+        state.basalt_update.message = message.clone();
+        return Reply::err("up_to_date", message);
+    }
+
+    {
+        let mut state = lock_state(shared);
+        state.basalt_update_plan = Some(check.clone());
+        state.basalt_update = UpdateView::from_check(&check);
+        state.basalt_update.phase = "checking".to_string();
+        state.basalt_update.progress_percent = None;
+        state.basalt_update.message = format!("正在准备更新到 v{}…", check.latest_version);
+    }
+
+    let mut progress = |stage: UpdateProgress| {
+        let mut state = lock_state(shared);
+        apply_update_progress(&mut state.basalt_update, stage);
+    };
+    let result = updater::install_update(root, &check, &config.update_proxy, &mut progress);
+
+    match result {
+        Ok(()) => {
+            let mut state = lock_state(shared);
+            let message = format!("Basalt 已更新到 v{}。", check.latest_version);
+            state.basalt_update_plan = None;
+            state.basalt_update.phase = "done".to_string();
+            state.basalt_update.available = false;
+            state.basalt_update.current_version = Some(check.latest_version.clone());
+            state.basalt_update.latest_version = Some(check.latest_version.clone());
+            state.basalt_update.latest_tag = Some(check.latest_tag.clone());
+            state.basalt_update.progress_percent = None;
+            state.basalt_update.error = None;
+            state.basalt_update.message = message.clone();
+            state.log(&format!(
+                "Basalt 更新完成：v{} → v{}。",
+                check.current_version, check.latest_version
+            ));
+            let view = state.basalt_update.clone();
+            Reply::ok(json!({ "update": view, "message": message }))
+        }
+        Err(error) => {
+            let message = if error.starts_with("更新失败") {
+                error.clone()
+            } else {
+                format!("更新失败：{error}")
+            };
+            let mut state = lock_state(shared);
+            state.basalt_update.phase = "error".to_string();
+            state.basalt_update.progress_percent = None;
+            state.basalt_update.error = Some(error);
+            state.basalt_update.message = message.clone();
+            state.log(&message);
+            Reply::err("update_failed", message)
+        }
+    }
+}
+
+fn apply_update_progress(view: &mut UpdateView, progress: UpdateProgress) {
+    view.error = None;
+    match progress {
+        UpdateProgress::Downloading { downloaded, total } => {
+            view.phase = "downloading".to_string();
+            view.progress_percent = if total > 0 {
+                Some((downloaded as f64 / total as f64 * 100.0).clamp(0.0, 100.0))
+            } else {
+                None
+            };
+            view.message = format!(
+                "正在下载 Basalt 更新包：{:.1} / {:.1} MB",
+                downloaded as f64 / 1_048_576.0,
+                total as f64 / 1_048_576.0
+            );
+        }
+        UpdateProgress::Verifying => {
+            view.phase = "verifying".to_string();
+            view.progress_percent = None;
+            view.message = "正在校验更新包的 SHA-256…".to_string();
+        }
+        UpdateProgress::Extracting => {
+            view.phase = "extracting".to_string();
+            view.progress_percent = None;
+            view.message = "正在解压官方更新包…".to_string();
+        }
+        UpdateProgress::Installing => {
+            view.phase = "installing".to_string();
+            view.progress_percent = None;
+            view.message = "正在备份旧文件并安装新的 Basalt 程序文件…".to_string();
+        }
+        UpdateProgress::SyncingDependencies => {
+            view.phase = "dependencies".to_string();
+            view.progress_percent = None;
+            view.message = "正在更新 Python 环境（uv sync --frozen）…".to_string();
+        }
+        UpdateProgress::VerifyingVersion => {
+            view.phase = "finalizing".to_string();
+            view.progress_percent = None;
+            view.message = "正在核验更新后的 Basalt 版本…".to_string();
+        }
+        UpdateProgress::CleaningUp => {
+            view.phase = "cleaning".to_string();
+            view.progress_percent = None;
+            view.message = "正在清理旧的程序文件…".to_string();
+        }
     }
 }
 
@@ -913,7 +1183,12 @@ mod lifecycle_tests {
             context: "8192".to_string(),
             kv: "int8".to_string(),
             extra: "--fake-extra value".to_string(),
+            spec: String::new(),
+            kv_resident: String::new(),
+            vram_reserve_mib: String::new(),
+            ram_reserve_mib: String::new(),
             port: port.to_string(),
+            update_proxy: String::new(),
         };
         let shared = Arc::new(Mutex::new(AppState::new(config.clone())));
 

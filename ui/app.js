@@ -22,8 +22,6 @@
     ...icon,
     tabs: Array.from(document.querySelectorAll('.tab')),
     views: Array.from(document.querySelectorAll('.view')),
-    topStart: byId('topStart'),
-    topStop: byId('topStop'),
     statusPill: byId('statusPill'),
     statusText: byId('statusText'),
     headingServiceText: byId('headingServiceText'),
@@ -38,6 +36,10 @@
     kvSelect: byId('kvSelect'),
     portInput: byId('portInput'),
     extraInput: byId('extraInput'),
+    specInput: byId('specInput'),
+    kvResidentInput: byId('kvResidentInput'),
+    vramReserveMibInput: byId('vramReserveMibInput'),
+    ramReserveMibInput: byId('ramReserveMibInput'),
     configForm: byId('configForm'),
     saveConfigButton: byId('saveConfigButton'),
     configPathHint: byId('configPathHint'),
@@ -86,6 +88,20 @@
     systemMemory: byId('systemMemory'),
     systemUptime: byId('systemUptime'),
     systemGpuSource: byId('systemGpuSource'),
+    updateCard: byId('updateCard'),
+    updateBadge: byId('updateBadge'),
+    updateCurrent: byId('updateCurrent'),
+    updateCurrentNote: byId('updateCurrentNote'),
+    updateLatest: byId('updateLatest'),
+    updateLatestNote: byId('updateLatestNote'),
+    checkUpdateButton: byId('checkUpdateButton'),
+    installUpdateButton: byId('installUpdateButton'),
+    updateProgressRow: byId('updateProgressRow'),
+    updateProgress: byId('updateProgress'),
+    updateProgressText: byId('updateProgressText'),
+    updateProxyInput: byId('updateProxyInput'),
+    updateMessage: byId('updateMessage'),
+    updateReleaseLink: byId('updateReleaseLink'),
     footerDot: byId('footerDot'),
     footerEndpoint: byId('footerEndpoint'),
     footerModel: byId('footerModel'),
@@ -112,6 +128,7 @@
     iframeLoaded: false,
     lastRenderedHealthState: null,
     operation: null,
+    updateAction: null,
     stopCooldownUntil: 0,
     autoSaveTimer: null,
     saveInFlight: false,
@@ -292,7 +309,13 @@
   function rpc(action, payload = {}) {
     return new Promise((resolve, reject) => {
       const id = ++state.requestId;
-      const timeoutMs = action === 'run_doctor' ? 195000 : 30000;
+      const timeoutMs = action === 'install_basalt_update'
+        ? 2700000
+        : action === 'run_doctor'
+          ? 195000
+          : action === 'check_basalt_update'
+            ? 90000
+            : 30000;
       const timeout = window.setTimeout(() => {
         if (state.pending.delete(id)) {
           reject(new Error(`操作超时：${action}`));
@@ -461,6 +484,11 @@
     ui.contextInput.value = config.context || '';
     ui.portInput.value = config.port || '';
     ui.extraInput.value = config.extra || '';
+    ui.specInput.value = config.spec || '';
+    ui.kvResidentInput.value = config.kvResident || '';
+    ui.vramReserveMibInput.value = config.vramReserveMib || '';
+    ui.ramReserveMibInput.value = config.ramReserveMib || '';
+    ui.updateProxyInput.value = config.updateProxy || '';
     const snapshot = state.snapshot;
     syncModels(snapshot ? snapshot.models : [], config.model || '');
   }
@@ -481,7 +509,12 @@
       context: ui.contextInput.value.trim(),
       kv: ui.kvSelect.value.trim(),
       extra: ui.extraInput.value.trim(),
+      spec: ui.specInput.value.trim(),
+      kvResident: ui.kvResidentInput.value.trim(),
+      vramReserveMib: ui.vramReserveMibInput.value.trim(),
+      ramReserveMib: ui.ramReserveMibInput.value.trim(),
       port: ui.portInput.value.trim(),
+      updateProxy: ui.updateProxyInput.value.trim(),
     };
   }
 
@@ -535,11 +568,11 @@
 
   function busyForActions() {
     const snapshot = state.snapshot;
-    return state.operation || (snapshot && snapshot.busy) || null;
+    return state.operation || (snapshot && snapshot.busy) || (state.updateAction ? 'update' : null) || null;
   }
 
   function isBusyLabel(value) {
-    return value === 'start' || value === 'stop' || value === 'doctor' || value === 'dialog';
+    return value === 'start' || value === 'stop' || value === 'doctor' || value === 'dialog' || value === 'update';
   }
 
   function render() {
@@ -555,6 +588,7 @@
     renderLogs(snapshot);
     recordTelemetry(snapshot.telemetry);
     renderMonitor(snapshot);
+    renderUpdate(snapshot, service);
     ui.footerDot.dataset.tone = service.tone;
   }
 
@@ -565,22 +599,17 @@
       ui.headingBadge.dataset.tone = service.tone;
     }
     ui.headingServiceText.textContent = service.label;
-
-    const showStop = service.online || snapshot.managed;
-    ui.topStop.hidden = !showStop;
-    ui.topStart.hidden = showStop;
-    const busy = busyForActions();
-    const blocked = !!busy && isBusyLabel(busy);
-    ui.topStart.disabled = blocked;
-    ui.topStop.disabled = blocked || Date.now() < state.stopCooldownUntil;
   }
 
   function renderActions(snapshot, service) {
     const busy = busyForActions();
     const blocked = !!busy && isBusyLabel(busy);
     const coolingDown = Date.now() < state.stopCooldownUntil;
+    const showStop = service.online || snapshot.managed;
+    ui.formStop.hidden = !showStop;
+    ui.formStart.hidden = showStop;
     ui.formStart.disabled = blocked || service.online || snapshot.managed;
-    ui.formStop.disabled = blocked || coolingDown || (!service.online && !snapshot.managed);
+    ui.formStop.disabled = blocked || coolingDown || !showStop;
     const doctorRunning = state.operation === 'doctor' || snapshot.busy === 'doctor';
     ui.doctorButton.disabled = blocked;
     ui.doctorButton.classList.toggle('is-busy', doctorRunning);
@@ -975,6 +1004,121 @@
     }
   }
 
+  function formatReleaseDate(value) {
+    if (!value) {
+      return '';
+    }
+    const date = new Date(value);
+    return Number.isFinite(date.getTime())
+      ? date.toLocaleDateString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' })
+      : '';
+  }
+
+  function renderUpdate(snapshot, service) {
+    const view = snapshot.basaltUpdate || {};
+    const phase = view.phase || 'idle';
+    const checking = state.updateAction === 'check' || phase === 'checking';
+    const pendingPhases = [
+      'checking',
+      'downloading',
+      'verifying',
+      'extracting',
+      'installing',
+      'dependencies',
+      'finalizing',
+      'cleaning',
+    ];
+    const pending = pendingPhases.includes(phase);
+    const busy = snapshot.busy === 'update' || !!state.updateAction;
+    const serviceRunning = !!(service.online || snapshot.managed);
+    let tone = 'idle';
+    let badge = '未检查';
+    if (checking) {
+      tone = 'warn';
+      badge = '检查中…';
+    } else if (phase === 'up_to_date') {
+      tone = 'ok';
+      badge = '已是最新';
+    } else if (phase === 'done') {
+      tone = 'ok';
+      badge = '更新完成';
+    } else if (phase === 'error') {
+      tone = 'bad';
+      badge = '更新失败';
+    } else if (pending) {
+      tone = 'warn';
+      badge = '更新中…';
+    } else if (phase === 'available' || view.available) {
+      tone = 'warn';
+      badge = '可更新';
+    }
+    ui.updateBadge.dataset.tone = tone;
+    ui.updateBadge.textContent = badge;
+    ui.updateCurrent.textContent = view.currentVersion
+      ? `v${view.currentVersion}`
+      : (checking ? '读取中…' : '未检查');
+    ui.updateCurrentNote.textContent = view.currentVersion
+      ? '本机 bin\\basalt.exe 报告的版本'
+      : '点击“检查更新”读取本机版本';
+    ui.updateLatest.textContent = view.latestVersion
+      ? `v${view.latestVersion}`
+      : (checking ? '检查中…' : '未检查');
+    const releaseDate = formatReleaseDate(view.publishedAt);
+    ui.updateLatestNote.textContent = view.latestVersion
+      ? (releaseDate ? `官方发布于 ${releaseDate}` : '来源：GitHub 官方 Release')
+      : '来源：github.com/jesdga95/basalt';
+
+    const releaseUrl = typeof view.releaseUrl === 'string' ? view.releaseUrl : '';
+    if (releaseUrl) {
+      ui.updateReleaseLink.href = releaseUrl;
+      ui.updateReleaseLink.hidden = false;
+    } else {
+      ui.updateReleaseLink.removeAttribute('href');
+      ui.updateReleaseLink.hidden = true;
+    }
+
+    ui.checkUpdateButton.disabled = !!busy;
+    ui.checkUpdateButton.classList.toggle('is-busy', checking);
+    ui.checkUpdateButton.textContent = checking ? '正在检查…' : '检查更新';
+    const installVisible = !!view.available && phase !== 'done';
+    ui.installUpdateButton.hidden = !installVisible;
+    ui.installUpdateButton.textContent = view.latestVersion
+      ? `更新到 v${view.latestVersion}`
+      : '更新 Basalt';
+    ui.installUpdateButton.disabled = !!busy || serviceRunning || checking;
+    ui.installUpdateButton.title = serviceRunning ? '请先停止 Basalt 服务再更新' : '';
+
+    const showProgress = checking || pending;
+    ui.updateProgressRow.hidden = !showProgress;
+    if (showProgress) {
+      const percent = Number.isFinite(view.progressPercent) ? clampPercent(view.progressPercent) : null;
+      if (phase === 'downloading' && percent !== null) {
+        ui.updateProgress.classList.remove('is-indeterminate');
+        ui.updateProgress.value = percent;
+        ui.updateProgressText.textContent = `${Math.round(percent)}%`;
+      } else {
+        ui.updateProgress.classList.add('is-indeterminate');
+        ui.updateProgress.removeAttribute('value');
+        ui.updateProgressText.textContent = checking ? '查询中' : '处理中';
+      }
+    }
+
+    let message = typeof view.message === 'string' ? view.message : '';
+    if (checking) {
+      message = '正在检查 Basalt 官方最新版本…';
+    }
+    if (!message) {
+      message = '点击“检查更新”读取当前版本并查询官方最新 Release。更新前需要先停止 Basalt 服务。';
+    }
+    if (serviceRunning && view.available && !busy) {
+      message = `检测到 Basalt 服务正在运行，请先点击“停止服务”再更新。\n${message}`;
+    }
+    ui.updateMessage.textContent = message;
+    ui.updateMessage.classList.toggle('is-error', phase === 'error' && !checking);
+    ui.updateMessage.classList.toggle('is-success', phase === 'done');
+    ui.updateCard.dataset.phase = phase;
+  }
+
   function schedulePreview(delay = 220) {
     window.clearTimeout(state.previewTimer);
     state.previewTimer = window.setTimeout(refreshCommandPreview, delay);
@@ -1228,6 +1372,66 @@
     }
   }
 
+  async function checkBasaltUpdate() {
+    if (state.updateAction || !state.snapshot || state.snapshot.busy) {
+      return;
+    }
+    state.updateAction = 'check';
+    render();
+    try {
+      const data = await rpc('check_basalt_update', { config: readFormConfig() });
+      const update = data.update || {};
+      if (update.available) {
+        showToast(`发现 Basalt 新版本 v${update.latestVersion}`, 'success', 4200);
+      } else {
+        showToast(`当前已是最新版本 v${update.latestVersion}`, 'success', 3600);
+      }
+    } catch (error) {
+      showToast(error.message || '检查 Basalt 更新失败', 'error', 7000);
+    } finally {
+      state.updateAction = null;
+      render();
+    }
+  }
+
+  async function installBasaltUpdate() {
+    if (state.updateAction || !state.snapshot) {
+      return;
+    }
+    const snapshot = state.snapshot;
+    const view = snapshot.basaltUpdate || {};
+    if (snapshot.managed || (snapshot.health && ['ready', 'loading'].includes(snapshot.health.state))) {
+      showToast('请先停止 Basalt 服务再更新。', 'error', 5200);
+      return;
+    }
+    if (!view.available) {
+      return;
+    }
+    const current = view.currentVersion ? `v${view.currentVersion}` : '当前版本';
+    const latest = view.latestVersion ? `v${view.latestVersion}` : '新版本';
+    const confirmed = await askConfirm({
+      title: '更新 Basalt 引擎',
+      message: `将把 Basalt 从 ${current} 更新到 ${latest}。\n\n更新会替换 bin、serve 等程序文件并运行 uv sync --frozen。models 目录不会改动；失败时会自动回滚旧程序文件。\n\n请保持网络连接，继续吗？`,
+      confirmLabel: `更新到 ${latest}`,
+      cancelLabel: '取消',
+      tone: 'warn',
+    });
+    if (!confirmed) {
+      return;
+    }
+    state.updateAction = 'install';
+    render();
+    try {
+      const data = await rpc('install_basalt_update', { config: readFormConfig() });
+      showToast(data.message || 'Basalt 更新完成', 'success', 5000);
+    } catch (error) {
+      showToast(error.message || 'Basalt 更新失败', 'error', 9000);
+    } finally {
+      state.updateAction = null;
+      render();
+    }
+  }
+
   async function copyStartCommand() {
     try {
       const data = await rpc('prepare_copy', { config: readFormConfig() });
@@ -1367,11 +1571,11 @@
     for (const tab of ui.tabs) {
       tab.addEventListener('click', () => switchTab(tab.dataset.tab));
     }
-    ui.topStart.addEventListener('click', startFlow);
-    ui.topStop.addEventListener('click', stopFlow);
     ui.formStart.addEventListener('click', startFlow);
     ui.formStop.addEventListener('click', stopFlow);
     ui.doctorButton.addEventListener('click', doctorFlow);
+    ui.checkUpdateButton.addEventListener('click', checkBasaltUpdate);
+    ui.installUpdateButton.addEventListener('click', installBasaltUpdate);
     ui.pickRootButton.addEventListener('click', pickRoot);
     ui.refreshModelsButton.addEventListener('click', refreshModels);
     ui.saveConfigButton.addEventListener('click', () => saveForm(true));
@@ -1400,6 +1604,11 @@
       ui.kvSelect,
       ui.portInput,
       ui.extraInput,
+      ui.specInput,
+      ui.kvResidentInput,
+      ui.vramReserveMibInput,
+      ui.ramReserveMibInput,
+      ui.updateProxyInput,
     ];
     for (const element of editable) {
       element.addEventListener('input', onFormEdited);
@@ -1420,6 +1629,10 @@
       }
       state.iframeLoaded = true;
       ui.consoleShell.classList.add('is-live');
+    });
+
+    window.addEventListener('basalt-update-close-blocked', () => {
+      showToast('正在更新 Basalt，请等待完成后再关闭窗口。', 'error', 5000);
     });
 
     ui.modalCancel.addEventListener('click', () => resolveModal(false));

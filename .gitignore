@@ -2,6 +2,15 @@
 /basalt-gui.ini
 /basalt-gui-server.log
 /BasaltSimpleLauncher.exe
+/updates/
 /*.WebView2/
 /webview-data/
 *.pdb
+# 本机 model-tuning 测试产物与配置
+/tests/model-tuning/results/
+/tests/model-tuning/candidate-profile/
+/tests/model-tuning/minimal-8k.json
+/tests/model-tuning/minimal-8k.totals.json
+/tests/model-tuning/README.md
+__pycache__/
+*.pyc
