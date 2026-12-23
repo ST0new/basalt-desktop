@@ -1,6 +1,7 @@
 use crate::config::{self, AppConfig, CONTEXT_CHOICES, KV_CHOICES};
 use crate::health::{self, HealthInfo};
 use crate::process::{self, DoctorResult};
+use crate::telemetry::{TelemetryCollector, TelemetrySnapshot};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
@@ -45,6 +46,7 @@ pub struct Snapshot {
     pub context_choices: Vec<String>,
     pub kv_choices: Vec<String>,
     pub health: HealthInfo,
+    pub telemetry: Option<TelemetrySnapshot>,
     pub managed: bool,
     pub managed_pid: Option<u32>,
     pub busy: Option<String>,
@@ -62,6 +64,7 @@ pub struct AppState {
     pub config: AppConfig,
     pub models: Vec<String>,
     pub health: HealthInfo,
+    telemetry: Option<TelemetrySnapshot>,
     managed: Option<ManagedServer>,
     exit_notified: bool,
     stop_requested: bool,
@@ -88,6 +91,7 @@ impl AppState {
             config,
             models,
             health,
+            telemetry: None,
             managed: None,
             exit_notified: false,
             stop_requested: false,
@@ -119,6 +123,7 @@ impl AppState {
                 .collect(),
             kv_choices: KV_CHOICES.iter().map(|item| item.to_string()).collect(),
             health: self.health.clone(),
+            telemetry: self.telemetry.clone(),
             managed: self.managed.is_some(),
             managed_pid: self.managed.as_ref().map(|server| server.pid),
             busy: self.busy.clone(),
@@ -212,21 +217,29 @@ fn publish_snapshot(shared: &Shared, proxy: &EventLoopProxy<UserEvent>) {
 
 /// 后台轮询 `/health` 和服务日志，把状态推给 WebView 壳。
 pub fn start_monitor(shared: Shared, proxy: EventLoopProxy<UserEvent>) {
-    thread::spawn(move || loop {
-        let port = {
-            let state = lock_state(&shared);
-            state.config.port_number().unwrap_or(0)
-        };
-        let health = health::probe(port);
-        let snapshot = {
-            let mut state = lock_state(&shared);
-            state.health = health;
-            state.poll_managed_exit();
-            state.refresh_log_tail();
-            state.snapshot()
-        };
-        publish(&proxy, &json!({ "type": "state", "data": snapshot }));
-        thread::sleep(Duration::from_millis(850));
+    thread::spawn(move || {
+        let mut telemetry_collector = TelemetryCollector::new();
+        loop {
+            let (port, root) = {
+                let state = lock_state(&shared);
+                (
+                    state.config.port_number().unwrap_or(0),
+                    state.config.root.clone(),
+                )
+            };
+            let telemetry = telemetry_collector.sample(&root);
+            let health = health::probe(port);
+            let snapshot = {
+                let mut state = lock_state(&shared);
+                state.health = health;
+                state.telemetry = Some(telemetry);
+                state.poll_managed_exit();
+                state.refresh_log_tail();
+                state.snapshot()
+            };
+            publish(&proxy, &json!({ "type": "state", "data": snapshot }));
+            thread::sleep(Duration::from_millis(850));
+        }
     });
 }
 

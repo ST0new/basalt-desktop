@@ -12,6 +12,8 @@ Basalt Desktop 是一个 Windows 桌面启动器，用于启动和管理本地 B
 
 也可以查看[启动与配置界面](docs/screenshot-launcher.png)。
 
+![系统性能监控页](docs/screenshot-monitor.png)
+
 ## 功能
 
 - 读取 `basalt-gui.ini` 配置，默认服务端口 `8080`
@@ -19,9 +21,16 @@ Basalt Desktop 是一个 Windows 桌面启动器，用于启动和管理本地 B
 - 启动、停止本地 Basalt 服务；已有 Basalt 在运行时直接复用
 - 轮询 `/health`，显示模型加载进度
 - 服务就绪后在窗口内嵌 8080 控制台
+- 实时监控 CPU、内存、NVIDIA GPU 与磁盘状态
 - 运行 `doctor` 预检，查看启动器事件和服务输出
 - 复制启动命令、在浏览器打开控制台、打开日志
 - 关闭窗口不会停止后台服务
+
+## 性能监控
+
+顶部“监控”页每约 1 秒刷新一次，显示 CPU 使用率与型号、逻辑核心数、物理内存占用、系统运行时间、Basalt 所在磁盘的空间，以及每张 NVIDIA GPU 的利用率、显存、温度、功耗和风扇转速，并保留最近约 72 次采样的趋势曲线。
+
+CPU、内存、磁盘与运行时间来自 Windows 系统 API；GPU 指标通过 `nvidia-smi` 获取，仅支持 NVIDIA GPU。也可以运行 `.\BasaltSimpleLauncher.exe --telemetry` 打印一次当前遥测 JSON 用于排查问题。
 
 ## 环境要求
 

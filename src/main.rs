@@ -5,6 +5,7 @@ mod config;
 mod dialogs;
 mod health;
 mod process;
+mod telemetry;
 mod ui_server;
 
 use app::{AppState, UserEvent};
@@ -57,6 +58,19 @@ fn main() {
             for line in app::environment_summary(&cfg) {
                 println!("{line}");
             }
+            return;
+        }
+        Some("--telemetry") => {
+            attach_parent_console_if_needed();
+            let cfg = config::load_config();
+            let mut collector = telemetry::TelemetryCollector::new();
+            let _ = collector.sample(&cfg.root);
+            std::thread::sleep(Duration::from_millis(450));
+            let sample = collector.sample(&cfg.root);
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&sample).unwrap_or_default()
+            );
             return;
         }
         Some("--version") => {
@@ -126,7 +140,11 @@ fn run_gui(self_test_report: Option<PathBuf>) -> Result<(), Box<dyn std::error::
         expected_frame_url,
     });
 
-    let webview_data_dir = config::webview_data_dir();
+    let mut webview_data_dir = config::webview_data_dir();
+    if is_self_test {
+        // Keep the hidden self-test independent from a visible launcher that may be using the main profile.
+        webview_data_dir.set_file_name("WebView2SelfTest");
+    }
     let _ = std::fs::create_dir_all(&webview_data_dir);
     let mut web_context = WebContext::new(Some(webview_data_dir));
     let mut webview_builder = WebViewBuilder::new_with_web_context(&mut web_context)
@@ -272,6 +290,15 @@ JSON.stringify((() => {
     live: !!(shell && shell.classList.contains('is-live')),
     frameSrc: frame ? (frame.getAttribute('src') || '') : '',
     frameTitle: frame ? (frame.getAttribute('title') || '') : '',
+    monitorUpdated: text('monitorUpdated'),
+    cpuModel: text('cpuModel'),
+    cpuUsage: text('cpuUsage'),
+    memoryUsage: text('memoryUsage'),
+    gpuCount: (document.getElementById('gpuCards') || { children: [] }).children.length,
+    monitorReady: text('monitorUpdated').startsWith('更新于')
+      && text('cpuUsage') !== '--'
+      && text('memoryUsage') !== '--'
+      && text('cpuModel') !== '' && text('cpuModel') !== '等待采样…',
     errors: window.__selfTestErrors || []
   };
 })())
@@ -302,6 +329,7 @@ fn self_test_success(value: &Value, expected_frame_url: &str) -> bool {
             .and_then(Value::as_str)
             .map(|origin| origin.starts_with("http://127.0.0.1:"))
             .unwrap_or(false)
+        && value.get("monitorReady").and_then(Value::as_bool) == Some(true)
         && error_free
 }
 
@@ -394,7 +422,7 @@ fn make_icon() -> Option<Icon> {
 
 fn print_help() {
     println!(
-        "Basalt 桌面启动器 {}\n\n用法：\n  BasaltSimpleLauncher.exe              打开图形启动器并内嵌 8080 控制台\n  BasaltSimpleLauncher.exe --print-command  打印将要执行的 serve 命令与日志路径\n  BasaltSimpleLauncher.exe --check-env      打印健康检查与外部 Basalt 监听摘要\n  BasaltSimpleLauncher.exe --self-test FILE 隐藏窗口验证 WebView2 IPC 与 8080 嵌页（要求服务就绪）\n  BasaltSimpleLauncher.exe --version\n  BasaltSimpleLauncher.exe --help\n\n配置位于 exe 同目录的 basalt-gui.ini（沿用旧版 Key=Value 格式）。\n关闭窗口不会停止服务；停止服务请在界面中操作。",
+        "Basalt 桌面启动器 {}\n\n用法：\n  BasaltSimpleLauncher.exe              打开图形启动器并内嵌 8080 控制台\n  BasaltSimpleLauncher.exe --print-command  打印将要执行的 serve 命令与日志路径\n  BasaltSimpleLauncher.exe --check-env      打印健康检查与外部 Basalt 监听摘要\n  BasaltSimpleLauncher.exe --telemetry      打印一次系统 CPU / 内存 / GPU / 磁盘遥测 JSON\n  BasaltSimpleLauncher.exe --self-test FILE 隐藏窗口验证 WebView2 IPC 与 8080 嵌页（要求服务就绪）\n  BasaltSimpleLauncher.exe --version\n  BasaltSimpleLauncher.exe --help\n\n配置位于 exe 同目录的 basalt-gui.ini（沿用旧版 Key=Value 格式）。\n关闭窗口不会停止服务；停止服务请在界面中操作。",
         app::APP_VERSION
     );
 }

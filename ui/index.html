@@ -25,6 +25,8 @@
         <button class="tab is-active" type="button" role="tab" aria-selected="true"
                 data-tab="console" id="tab-console">控制台</button>
         <button class="tab" type="button" role="tab" aria-selected="false"
+                data-tab="monitor" id="tab-monitor">监控</button>
+        <button class="tab" type="button" role="tab" aria-selected="false"
                 data-tab="launcher" id="tab-launcher">启动器</button>
         <button class="tab" type="button" role="tab" aria-selected="false"
                 data-tab="logs" id="tab-logs">日志</button>
@@ -68,6 +70,124 @@
             </div>
             <div class="console-footnote" id="consoleFootnote"></div>
           </div>
+        </div>
+      </section>
+
+      <section class="view view-monitor" id="view-monitor" data-view="monitor"
+               role="tabpanel" aria-labelledby="tab-monitor" hidden>
+        <div class="page-scroll monitor-page">
+          <div class="page-heading monitor-heading">
+            <div>
+              <h1>性能监控</h1>
+              <p>实时查看 CPU、内存、NVIDIA GPU 与磁盘状态，采样由 Rust 后端持续完成。</p>
+            </div>
+            <div class="monitor-live" id="monitorLive" data-state="waiting">
+              <span class="monitor-live-dot" aria-hidden="true"></span>
+              <span id="monitorUpdated">等待首次采样…</span>
+            </div>
+          </div>
+
+          <div class="monitor-layout">
+            <div class="gpu-stack">
+              <div class="gpu-cards" id="gpuCards"></div>
+              <div class="card gpu-empty" id="gpuEmpty">
+                <div class="gpu-empty-signal" aria-hidden="true">
+                  <span></span><span></span><span></span>
+                </div>
+                <h2 id="gpuEmptyTitle">正在采集 GPU 指标…</h2>
+                <p id="gpuEmptyDesc">GPU 使用率、显存、温度和功耗会在首次采样后显示。</p>
+              </div>
+            </div>
+
+            <div class="vital-stack">
+              <section class="card vital-card cpu-vital" aria-labelledby="cpuVitalTitle">
+                <div class="vital-head">
+                  <div>
+                    <h2 id="cpuVitalTitle">CPU</h2>
+                    <p class="vital-device" id="cpuModel">等待采样…</p>
+                  </div>
+                  <span class="badge" id="cpuCores">-- 逻辑核</span>
+                </div>
+                <div class="vital-readout">
+                  <div class="vital-value"><span id="cpuUsage">--</span><span class="vital-unit">%</span></div>
+                  <svg class="sparkline cpu" id="cpuSpark" viewBox="0 0 240 58"
+                       preserveAspectRatio="none" aria-hidden="true">
+                    <polygon class="spark-area"></polygon>
+                    <polyline class="spark-line"></polyline>
+                  </svg>
+                </div>
+                <div class="vital-foot">
+                  <span>总使用率</span>
+                  <span>最近 <span id="cpuSamples">0</span> 次采样</span>
+                </div>
+              </section>
+
+              <section class="card vital-card memory-vital" aria-labelledby="memoryVitalTitle">
+                <div class="vital-head">
+                  <div>
+                    <h2 id="memoryVitalTitle">内存</h2>
+                    <p class="vital-device">物理内存使用情况</p>
+                  </div>
+                  <span class="badge" id="memoryBadge">--</span>
+                </div>
+                <div class="vital-readout">
+                  <div class="vital-value"><span id="memoryUsage">--</span><span class="vital-unit">%</span></div>
+                  <svg class="sparkline memory" id="memorySpark" viewBox="0 0 240 58"
+                       preserveAspectRatio="none" aria-hidden="true">
+                    <polygon class="spark-area"></polygon>
+                    <polyline class="spark-line"></polyline>
+                  </svg>
+                </div>
+                <progress class="monitor-progress memory-progress" id="memoryProgress"
+                          max="100" value="0" aria-label="内存使用率"></progress>
+                <div class="vital-foot">
+                  <span id="memoryUsed">已用 --</span>
+                  <span id="memoryAvailable">可用 --</span>
+                </div>
+              </section>
+            </div>
+          </div>
+
+          <div class="monitor-bottom">
+            <section class="card disk-card" aria-labelledby="diskTitle">
+              <div class="card-head">
+                <div>
+                  <h2 id="diskTitle">磁盘空间</h2>
+                  <p class="disk-path" id="diskPath">Basalt 所在磁盘</p>
+                </div>
+                <span class="badge" id="diskBadge">--</span>
+              </div>
+              <div class="disk-value">
+                <span id="diskUsage">--</span><span class="vital-unit">%</span>
+                <span class="disk-used" id="diskUsed">已用 --</span>
+              </div>
+              <progress class="monitor-progress disk-progress" id="diskProgress"
+                        max="100" value="0" aria-label="磁盘使用率"></progress>
+              <div class="vital-foot">
+                <span id="diskFree">可用 --</span>
+                <span id="diskTotal">总计 --</span>
+              </div>
+            </section>
+
+            <section class="card system-card" aria-labelledby="systemTitle">
+              <div class="card-head">
+                <div>
+                  <h2 id="systemTitle">系统信息</h2>
+                  <p>主机配置与采样来源</p>
+                </div>
+                <span class="badge">本机</span>
+              </div>
+              <dl class="system-list">
+                <div><dt>处理器</dt><dd id="systemCpu">--</dd></div>
+                <div><dt>逻辑处理器</dt><dd id="systemCores">--</dd></div>
+                <div><dt>物理内存</dt><dd id="systemMemory">--</dd></div>
+                <div><dt>系统运行时间</dt><dd id="systemUptime">--</dd></div>
+                <div><dt>GPU 数据源</dt><dd id="systemGpuSource">nvidia-smi</dd></div>
+              </dl>
+            </section>
+          </div>
+
+          <p class="monitor-note">CPU、内存、磁盘与运行时间来自 Windows 系统 API；GPU 指标由 nvidia-smi 采集，仅支持 NVIDIA GPU。页面每约 1 秒刷新。</p>
         </div>
       </section>
 

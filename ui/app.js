@@ -57,6 +57,35 @@
     launcherLogCount: byId('launcherLogCount'),
     serviceLog: byId('serviceLog'),
     serviceLogPath: byId('serviceLogPath'),
+    monitorLive: byId('monitorLive'),
+    monitorUpdated: byId('monitorUpdated'),
+    gpuCards: byId('gpuCards'),
+    gpuEmpty: byId('gpuEmpty'),
+    gpuEmptyTitle: byId('gpuEmptyTitle'),
+    gpuEmptyDesc: byId('gpuEmptyDesc'),
+    cpuModel: byId('cpuModel'),
+    cpuCores: byId('cpuCores'),
+    cpuUsage: byId('cpuUsage'),
+    cpuSpark: byId('cpuSpark'),
+    cpuSamples: byId('cpuSamples'),
+    memoryBadge: byId('memoryBadge'),
+    memoryUsage: byId('memoryUsage'),
+    memorySpark: byId('memorySpark'),
+    memoryProgress: byId('memoryProgress'),
+    memoryUsed: byId('memoryUsed'),
+    memoryAvailable: byId('memoryAvailable'),
+    diskPath: byId('diskPath'),
+    diskBadge: byId('diskBadge'),
+    diskUsage: byId('diskUsage'),
+    diskUsed: byId('diskUsed'),
+    diskProgress: byId('diskProgress'),
+    diskFree: byId('diskFree'),
+    diskTotal: byId('diskTotal'),
+    systemCpu: byId('systemCpu'),
+    systemCores: byId('systemCores'),
+    systemMemory: byId('systemMemory'),
+    systemUptime: byId('systemUptime'),
+    systemGpuSource: byId('systemGpuSource'),
     footerDot: byId('footerDot'),
     footerEndpoint: byId('footerEndpoint'),
     footerModel: byId('footerModel'),
@@ -93,8 +122,12 @@
     previewSeq: 0,
     lastLauncherText: null,
     lastServiceText: null,
+    monitorHistory: { cpu: [], memory: [], gpu: new Map(), lastSampleMs: 0 },
+    gpuView: { signature: '', cards: [] },
     modal: null,
   };
+
+  const HISTORY_LIMIT = 72;
 
   function basename(path) {
     const parts = String(path || '').split(/[\\/]/).filter(Boolean);
@@ -113,6 +146,147 @@
 
   function clampPercent(value) {
     return Math.max(0, Math.min(100, Number(value)));
+  }
+
+  function formatBytes(bytes) {
+    const value = Number(bytes);
+    if (!Number.isFinite(value) || value <= 0) {
+      return '--';
+    }
+    if (value >= 1024 ** 3) {
+      return `${(value / 1024 ** 3).toFixed(1)} GB`;
+    }
+    if (value >= 1024 ** 2) {
+      return `${(value / 1024 ** 2).toFixed(0)} MB`;
+    }
+    if (value >= 1024) {
+      return `${(value / 1024).toFixed(0)} KB`;
+    }
+    return `${Math.round(value)} B`;
+  }
+
+  function formatMiB(mib) {
+    const value = Number(mib);
+    if (!Number.isFinite(value) || value <= 0) {
+      return '--';
+    }
+    if (value >= 1024) {
+      return `${(value / 1024).toFixed(1)} GB`;
+    }
+    return `${Math.round(value)} MB`;
+  }
+
+  function formatPercentValue(value) {
+    const number = Number(value);
+    return Number.isFinite(number) ? String(Math.round(clampPercent(number))) : '--';
+  }
+
+  function formatClock(timestamp) {
+    const date = new Date(Number(timestamp));
+    if (!Number.isFinite(date.getTime())) {
+      return '--:--:--';
+    }
+    return date.toLocaleTimeString('zh-CN', { hour12: false });
+  }
+
+  function formatUptime(seconds) {
+    const value = Number(seconds);
+    if (!Number.isFinite(value) || value < 0) {
+      return '--';
+    }
+    const days = Math.floor(value / 86400);
+    const hours = Math.floor((value % 86400) / 3600);
+    const minutes = Math.floor((value % 3600) / 60);
+    if (days > 0) {
+      return `${days} 天 ${hours} 小时`;
+    }
+    if (hours > 0) {
+      return `${hours} 小时 ${minutes} 分钟`;
+    }
+    return `${minutes} 分钟`;
+  }
+
+  function recordTelemetry(telemetry) {
+    if (!telemetry) {
+      return;
+    }
+    const sampleMs = Number(telemetry.sampledAtMs);
+    if (!Number.isFinite(sampleMs) || sampleMs <= 0) {
+      return;
+    }
+    const history = state.monitorHistory;
+    if (sampleMs === history.lastSampleMs) {
+      return;
+    }
+    if (sampleMs < history.lastSampleMs) {
+      history.cpu.length = 0;
+      history.memory.length = 0;
+      history.gpu.clear();
+    }
+    history.lastSampleMs = sampleMs;
+
+    const cpu = telemetry.cpu && Number.isFinite(telemetry.cpu.usagePercent)
+      ? clampPercent(telemetry.cpu.usagePercent)
+      : 0;
+    const memory = telemetry.memory && Number.isFinite(telemetry.memory.usagePercent)
+      ? clampPercent(telemetry.memory.usagePercent)
+      : 0;
+    history.cpu.push(cpu);
+    history.memory.push(memory);
+    while (history.cpu.length > HISTORY_LIMIT) {
+      history.cpu.shift();
+    }
+    while (history.memory.length > HISTORY_LIMIT) {
+      history.memory.shift();
+    }
+
+    const currentGpuIndices = new Set();
+    for (const gpu of Array.isArray(telemetry.gpus) ? telemetry.gpus : []) {
+      const key = Number(gpu.index);
+      if (!Number.isFinite(key)) {
+        continue;
+      }
+      currentGpuIndices.add(key);
+      const values = history.gpu.get(key) || [];
+      values.push(clampPercent(gpu.utilizationPercent));
+      while (values.length > HISTORY_LIMIT) {
+        values.shift();
+      }
+      history.gpu.set(key, values);
+    }
+    for (const key of Array.from(history.gpu.keys())) {
+      if (!currentGpuIndices.has(key)) {
+        history.gpu.delete(key);
+      }
+    }
+  }
+
+  function updateSparkline(svg, values) {
+    if (!svg) {
+      return;
+    }
+    const line = svg.querySelector('.spark-line');
+    const area = svg.querySelector('.spark-area');
+    const list = (Array.isArray(values) ? values : []).map((value) => (
+      Number.isFinite(Number(value)) ? clampPercent(value) : 0
+    ));
+    if (!list.length) {
+      line.setAttribute('points', '');
+      area.setAttribute('points', '');
+      return;
+    }
+    const width = 240;
+    const height = 58;
+    const top = 4;
+    const bottom = height - 4;
+    const display = list.length === 1 ? [list[0], list[0]] : list;
+    const points = display.map((value, index) => {
+      const x = (index / (display.length - 1)) * width;
+      const y = bottom - (value / 100) * (bottom - top);
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    }).join(' ');
+    line.setAttribute('points', points);
+    area.setAttribute('points', `0,${height} ${points} ${width},${height}`);
   }
 
   function rpc(action, payload = {}) {
@@ -379,6 +553,8 @@
     renderConsole(snapshot, service);
     renderDoctor(snapshot);
     renderLogs(snapshot);
+    recordTelemetry(snapshot.telemetry);
+    renderMonitor(snapshot);
     ui.footerDot.dataset.tone = service.tone;
   }
 
@@ -636,6 +812,166 @@
     if (serviceText !== state.lastServiceText) {
       updateLogPre(ui.serviceLog, serviceText);
       state.lastServiceText = serviceText;
+    }
+  }
+
+  function createGpuCard(gpu) {
+    const card = document.createElement('article');
+    card.className = 'card gpu-card';
+    card.innerHTML = [
+      '<div class="gpu-head">',
+      '<div class="gpu-identity"><div class="gpu-kicker"></div><h2 class="gpu-name"></h2></div>',
+      '<div class="gpu-temp"><div class="gpu-temp-line"><span class="gpu-temp-value"></span><span class="gpu-temp-unit">°C</span></div><span class="gpu-temp-label">核心温度</span></div>',
+      '</div>',
+      '<div class="gpu-util">',
+      '<div class="gpu-util-main"><div class="gpu-util-value"><span class="gpu-util-number"></span><span class="gpu-util-unit">%</span></div><div class="gpu-util-label">GPU 利用率</div></div>',
+      '<svg class="sparkline gpu" viewBox="0 0 240 58" preserveAspectRatio="none" aria-hidden="true"><polygon class="spark-area"></polygon><polyline class="spark-line"></polyline></svg>',
+      '</div>',
+      '<div class="gpu-memory"><div class="bar-head"><span>显存</span><span class="gpu-memory-text"></span></div><progress class="gpu-memory-bar" max="100" value="0" aria-label="GPU 显存使用率"></progress></div>',
+      '<div class="gpu-stats">',
+      '<div class="gpu-stat"><span>显存利用率</span><strong class="gpu-mem-util"></strong></div>',
+      '<div class="gpu-stat"><span>功耗</span><strong class="gpu-power"></strong><small class="gpu-power-limit"></small></div>',
+      '<div class="gpu-stat"><span>风扇</span><strong class="gpu-fan"></strong><small>转速百分比</small></div>',
+      '</div>',
+    ].join('');
+    const refs = {
+      kicker: card.querySelector('.gpu-kicker'),
+      name: card.querySelector('.gpu-name'),
+      temp: card.querySelector('.gpu-temp-value'),
+      util: card.querySelector('.gpu-util-number'),
+      spark: card.querySelector('.sparkline.gpu'),
+      memoryText: card.querySelector('.gpu-memory-text'),
+      memoryBar: card.querySelector('.gpu-memory-bar'),
+      memoryUtil: card.querySelector('.gpu-mem-util'),
+      power: card.querySelector('.gpu-power'),
+      powerLimit: card.querySelector('.gpu-power-limit'),
+      fan: card.querySelector('.gpu-fan'),
+    };
+    refs.kicker.textContent = `NVIDIA GPU #${gpu.index}`;
+    refs.name.textContent = gpu.name || 'NVIDIA GPU';
+    ui.gpuCards.append(card);
+    return refs;
+  }
+
+  function updateGpuCard(refs, gpu, history) {
+    const optional = (value) => value !== null && value !== undefined && Number.isFinite(Number(value));
+    refs.util.textContent = String(Math.round(clampPercent(
+      optional(gpu.utilizationPercent) ? gpu.utilizationPercent : 0
+    )));
+    refs.temp.textContent = optional(gpu.temperatureC)
+      ? String(Math.round(Number(gpu.temperatureC)))
+      : '--';
+    updateSparkline(refs.spark, history);
+
+    const used = Number(gpu.memoryUsedMib);
+    const total = Number(gpu.memoryTotalMib);
+    const memoryPercent = Number.isFinite(used) && Number.isFinite(total) && total > 0
+      ? clampPercent((used / total) * 100)
+      : 0;
+    refs.memoryText.textContent = `${formatMiB(used)} / ${formatMiB(total)}`;
+    refs.memoryBar.value = memoryPercent;
+    refs.memoryUtil.textContent = optional(gpu.memoryUtilizationPercent)
+      ? `${Math.round(clampPercent(gpu.memoryUtilizationPercent))}%`
+      : '--';
+    refs.power.textContent = optional(gpu.powerWatts)
+      ? `${Number(gpu.powerWatts).toFixed(1)} W`
+      : '--';
+    refs.powerLimit.textContent = optional(gpu.powerLimitWatts)
+      ? `上限 ${Math.round(Number(gpu.powerLimitWatts))} W`
+      : '上限 --';
+    refs.fan.textContent = optional(gpu.fanPercent)
+      ? `${Math.round(clampPercent(gpu.fanPercent))}%`
+      : '--';
+  }
+
+  function renderMonitor(snapshot) {
+    const telemetry = snapshot.telemetry;
+    if (!telemetry) {
+      ui.monitorLive.dataset.state = 'waiting';
+      ui.monitorUpdated.textContent = '等待首次采样…';
+      ui.gpuEmpty.hidden = false;
+      ui.gpuEmptyTitle.textContent = '正在采集 GPU 指标…';
+      ui.gpuEmptyDesc.textContent = 'GPU 使用率、显存、温度和功耗会在首次采样后显示。';
+      if (state.gpuView.signature !== '') {
+        ui.gpuCards.replaceChildren();
+        state.gpuView.signature = '';
+        state.gpuView.cards = [];
+      }
+      return;
+    }
+
+    const history = state.monitorHistory;
+    const cpu = telemetry.cpu || {};
+    const memory = telemetry.memory || {};
+    const gpus = Array.isArray(telemetry.gpus) ? telemetry.gpus : [];
+    ui.monitorLive.dataset.state = 'live';
+    ui.monitorUpdated.textContent = `更新于 ${formatClock(telemetry.sampledAtMs)}`;
+
+    ui.cpuModel.textContent = cpu.model || '未知处理器';
+    ui.cpuModel.title = cpu.model || '';
+    ui.cpuCores.textContent = Number(cpu.logicalCores) > 0
+      ? `${Number(cpu.logicalCores)} 逻辑核`
+      : '-- 逻辑核';
+    ui.cpuUsage.textContent = formatPercentValue(cpu.usagePercent);
+    updateSparkline(ui.cpuSpark, history.cpu);
+    ui.cpuSamples.textContent = String(history.cpu.length);
+
+    ui.memoryUsage.textContent = formatPercentValue(memory.usagePercent);
+    ui.memoryBadge.textContent = `总 ${formatBytes(memory.totalBytes)}`;
+    ui.memoryProgress.value = Number.isFinite(memory.usagePercent)
+      ? clampPercent(memory.usagePercent)
+      : 0;
+    updateSparkline(ui.memorySpark, history.memory);
+    ui.memoryUsed.textContent = `已用 ${formatBytes(memory.usedBytes)} / ${formatBytes(memory.totalBytes)}`;
+    ui.memoryAvailable.textContent = `可用 ${formatBytes(memory.availableBytes)}`;
+
+    const disk = telemetry.disk;
+    if (disk) {
+      ui.diskPath.textContent = disk.path || 'Basalt 所在磁盘';
+      ui.diskPath.title = disk.path || '';
+      ui.diskBadge.textContent = `容量 ${formatBytes(disk.totalBytes)}`;
+      ui.diskUsage.textContent = formatPercentValue(disk.usagePercent);
+      ui.diskUsed.textContent = `已用 ${formatBytes(disk.usedBytes)}`;
+      ui.diskProgress.value = clampPercent(disk.usagePercent);
+      ui.diskFree.textContent = `可用 ${formatBytes(disk.freeBytes)}`;
+      ui.diskTotal.textContent = `总计 ${formatBytes(disk.totalBytes)}`;
+    } else {
+      ui.diskPath.textContent = '未获取到磁盘信息';
+      ui.diskPath.title = '';
+      ui.diskBadge.textContent = '--';
+      ui.diskUsage.textContent = '--';
+      ui.diskUsed.textContent = '已用 --';
+      ui.diskProgress.value = 0;
+      ui.diskFree.textContent = '可用 --';
+      ui.diskTotal.textContent = '总计 --';
+    }
+
+    ui.systemCpu.textContent = cpu.model || '--';
+    ui.systemCpu.title = cpu.model || '';
+    ui.systemCores.textContent = Number(cpu.logicalCores) > 0
+      ? `${Number(cpu.logicalCores)} 个`
+      : '--';
+    ui.systemMemory.textContent = formatBytes(memory.totalBytes);
+    ui.systemUptime.textContent = formatUptime(telemetry.uptimeSeconds);
+    ui.systemGpuSource.textContent = gpus.length > 0
+      ? `nvidia-smi（${gpus.length} 张 NVIDIA GPU）`
+      : 'nvidia-smi 不可用';
+    ui.systemGpuSource.title = gpus.length > 0 ? '' : (telemetry.gpuError || '');
+
+    const signature = gpus.map((gpu) => `${gpu.index}:${gpu.name || ''}`).join('|');
+    if (signature !== state.gpuView.signature) {
+      ui.gpuCards.replaceChildren();
+      state.gpuView.cards = gpus.map(createGpuCard);
+      state.gpuView.signature = signature;
+    }
+    ui.gpuEmpty.hidden = gpus.length > 0;
+    if (!gpus.length) {
+      ui.gpuEmptyTitle.textContent = telemetry.gpuError ? 'GPU 指标不可用' : '没有 GPU 指标';
+      ui.gpuEmptyDesc.textContent = telemetry.gpuError || 'GPU 指标会在下一次采样后出现。';
+    } else {
+      gpus.forEach((gpu, index) => {
+        updateGpuCard(state.gpuView.cards[index], gpu, history.gpu.get(Number(gpu.index)) || []);
+      });
     }
   }
 
@@ -947,7 +1283,7 @@
   }
 
   function switchTab(tabName) {
-    if (!['console', 'launcher', 'logs'].includes(tabName)) {
+    if (!['console', 'monitor', 'launcher', 'logs'].includes(tabName)) {
       return;
     }
     for (const tab of ui.tabs) {
