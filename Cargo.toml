@@ -1,6 +1,6 @@
 [package]
 name = "basalt-desktop"
-version = "0.0.2"
+version = "0.0.3"
 edition = "2021"
 rust-version = "1.77"
 description = "Basalt 桌面启动器：启动本地服务并把 8080 控制台嵌入 WebView2"
