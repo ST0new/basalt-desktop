@@ -630,6 +630,34 @@ fn archive_entry_names(archive_root: &Path) -> Result<Vec<String>, String> {
     Ok(names)
 }
 
+/// Official release archives do not include the CUDA cuBLAS DLLs. They are
+/// installed beside the executable, so replacing `bin` as a whole would remove
+/// them on every update. Keep user-installed DLLs that the new archive lacks;
+/// when the archive ships a file with the same name, the new file wins.
+fn preserve_bin_dlls(root: &Path, backup: &Path) -> io::Result<()> {
+    let old_bin = backup.join("bin");
+    let new_bin = root.join("bin");
+    if !old_bin.is_dir() || !new_bin.is_dir() {
+        return Ok(());
+    }
+    for entry in fs::read_dir(&old_bin)? {
+        let entry = entry?;
+        let source = entry.path();
+        let is_dll = source
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("dll"));
+        if !entry.file_type()?.is_file() || !is_dll {
+            continue;
+        }
+        let target = new_bin.join(entry.file_name());
+        if !target.exists() {
+            fs::copy(&source, &target)?;
+        }
+    }
+    Ok(())
+}
+
 fn swap_payload(
     root: &Path,
     archive_root: &Path,
@@ -668,6 +696,9 @@ fn swap_payload(
         fs::rename(&source, &target)
             .map_err(|error| format!("无法安装新文件 {}：{error}", target.display()))?;
         new_moved.push(name.clone());
+    }
+    if let Err(error) = preserve_bin_dlls(root, &backup) {
+        return Err(format!("无法保留旧 bin 中的 DLL：{error}"));
     }
     Ok(())
 }
@@ -1006,11 +1037,15 @@ mod tests {
         fs::create_dir_all(&work).unwrap();
         fs::write(root.join("bin").join("old.txt"), b"old").unwrap();
         fs::write(root.join("bin").join("basalt.exe"), b"old exe").unwrap();
+        fs::write(root.join("bin").join("cublas64_13.dll"), b"old cublas").unwrap();
+        fs::write(root.join("bin").join("cublasLt64_13.dll"), b"old cublas lt").unwrap();
+        fs::write(root.join("bin").join("fresh.dll"), b"old dll").unwrap();
         fs::write(root.join("models").join("model.basalt"), b"model").unwrap();
         fs::write(root.join(".venv").join("python.txt"), b"old venv").unwrap();
         fs::write(root.join("docs").join("old.md"), b"old docs").unwrap();
         fs::write(root.join("user-custom.txt"), b"user").unwrap();
         fs::write(archive_root.join("bin").join("basalt.exe"), b"new exe").unwrap();
+        fs::write(archive_root.join("bin").join("fresh.dll"), b"new dll").unwrap();
         fs::write(archive_root.join("serve").join("server.py"), b"new server").unwrap();
         fs::write(archive_root.join("docs").join("new.md"), b"new docs").unwrap();
         fs::write(archive_root.join("pyproject.toml"), b"new project").unwrap();
@@ -1024,6 +1059,18 @@ mod tests {
             b"new exe"
         );
         assert!(!root.join("bin").join("old.txt").exists());
+        assert_eq!(
+            fs::read(root.join("bin").join("cublas64_13.dll")).unwrap(),
+            b"old cublas"
+        );
+        assert_eq!(
+            fs::read(root.join("bin").join("cublasLt64_13.dll")).unwrap(),
+            b"old cublas lt"
+        );
+        assert_eq!(
+            fs::read(root.join("bin").join("fresh.dll")).unwrap(),
+            b"new dll"
+        );
         assert_eq!(
             fs::read(root.join("models").join("model.basalt")).unwrap(),
             b"model"
@@ -1051,6 +1098,10 @@ mod tests {
         assert_eq!(
             fs::read(root.join(".venv").join("python.txt")).unwrap(),
             b"old venv"
+        );
+        assert_eq!(
+            fs::read(root.join("bin").join("cublas64_13.dll")).unwrap(),
+            b"old cublas"
         );
         assert!(!root.join(".venv").join("new-package.txt").exists());
         assert!(!root.join("serve").join("server.py").exists());

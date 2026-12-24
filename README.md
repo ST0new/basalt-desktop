@@ -53,7 +53,7 @@ CPU、内存、磁盘与运行时间来自 Windows 系统 API；GPU 指标通过
 
 在“启动器”页底部的“Basalt 引擎更新”卡片点击“检查更新”。启动器会读取当前 `bin\basalt.exe --version`，并查询 [jesdga95/basalt](https://github.com/jesdga95/basalt) 的最新官方 Release。有新版时，先停止 Basalt 服务，再点击“更新到 vX.Y.Z”并确认。
 
-更新会替换官方包中的程序文件（`bin`、`data`、`docs`、`serve`、`tools`、`pyproject.toml`、`uv.lock` 与文档），并运行 `uv sync --frozen` 原地更新现有的 `.venv`；`models` 目录和用户自建文件保持不变。
+更新会替换官方包中的程序文件（`bin`、`data`、`docs`、`serve`、`tools`、`pyproject.toml`、`uv.lock` 与文档），并运行 `uv sync --frozen` 原地更新现有的 `.venv`；`models` 目录和用户自建文件保持不变。`bin` 中额外放入的 `.dll`（例如 CUDA 13 的 cuBLAS DLL 或 FFmpeg 的共享运行库）也会跨更新保留；如果新版本自带同名 DLL，则使用新版本的文件。
 
 - 压缩包从 GitHub 官方 Release 下载，按 Release 公布的 SHA-256 校验；下载使用 Windows 自带的 `curl.exe`，解压使用 `tar.exe`
 - 更新前会备份旧的程序文件和 `.venv`；下载、解压、替换、`uv sync` 或版本核验任一步失败，会自动回滚到原版本
